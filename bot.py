@@ -1155,7 +1155,7 @@ def assign_daily_tasks_loop():
 
 # ============ АВТО-ТРЕШНЯК (РАЗ В ЧАС, ЕСЛИ НЕ ОТМЕЧАЛИ) ============
 def periodic_trash_loop():
-    time.sleep(random.randint(40 * 60, 60 * 60))
+    time.sleep(random.randint(90 * 60, 120 * 60))
     while True:
         try:
             if GROUP_CHAT_ID:
@@ -1163,14 +1163,14 @@ def periodic_trash_loop():
                 with DB_LOCK:
                     db = load_db()
                     last_mention = int(db.get("last_mention_ts", 0) or 0)
-                    if now_ts - last_mention < 40 * 60:
+                    if now_ts - last_mention < 90 * 60:
                         msg = None
                         wait_sec = 20 * 60
                     else:
                         msg = generate_periodic_trash_message(db)
                 if msg:
                     bot.send_message(int(GROUP_CHAT_ID), msg)
-                    wait_sec = random.randint(55 * 60, 70 * 60)
+                    wait_sec = random.randint(210 * 60, 240 * 60)
                 else:
                     wait_sec = 20 * 60
                 time.sleep(wait_sec)
@@ -1182,7 +1182,7 @@ def periodic_trash_loop():
 
 # ============ КОВЕРКАНЬЕ СООБЩЕНИЙ РАЗ В ЧАС ============
 def periodic_distort_loop():
-    time.sleep(random.randint(25 * 60, 45 * 60))
+    time.sleep(random.randint(90 * 60, 120 * 60))
     while True:
         try:
             if GROUP_CHAT_ID:
@@ -1228,7 +1228,7 @@ def periodic_distort_loop():
                             print(f"[DISTORT FALLBACK] {e2}")
         except Exception as e:
             print(f"[PERIODIC DISTORT] {e}")
-        time.sleep(random.randint(55 * 60, 75 * 60))
+        time.sleep(random.randint(210 * 60, 240 * 60))
 
 # ============ МЕДИА ============
 def proof_target_chat(fallback_chat):
