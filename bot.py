@@ -34,11 +34,12 @@ PROOF_VOTE_SECONDS = 24 * 60 * 60
 PROOF_MIN_VOTES = 6
 MORNING_HOUR = 9
 TASK_HOUR = 20
+MIMIC_SECONDS = 600
 
 PENDING = set()
 BOT_ID = None
 BOT_USERNAME = None
-RECENT_REPLIES = deque(maxlen=200)
+RECENT_REPLIES = deque(maxlen=250)
 REPLY_LOCK = threading.Lock()
 
 QUIZ = [
@@ -265,7 +266,34 @@ def philo_reply(text, name=""):
         ans += " " + pick_unique(PHILO_ENDINGS)
     return ans
 
-def tresh_reply(text, name=""):
+def sglypa_quote(db, chat_id=None):
+    msgs = db.get("recent_msgs", [])
+    now = int(time.time())
+    pool = [
+        m for m in msgs
+        if m.get("text") and len(m["text"].strip()) >= 6
+        and (chat_id is None or str(m.get("chat_id")) == str(chat_id))
+        and now - int(m.get("ts", 0)) <= 7 * 86400
+        and m.get("uid") != BOT_ID
+    ]
+    if len(pool) < 3:
+        return None
+    m = random.choice(pool[-100:])
+    quote = m["text"].strip().replace("\n", " ")[:160]
+    mention = m.get("mention") or "бродяга"
+    templates = [
+        f"Слышь, {mention}, ты же писал: «{quote}» — это пиздец, блять.",
+        f"А помнишь, {mention}, «{quote}»? До сих пор ору, сука.",
+        f"Цитата дня от {mention}: «{quote}». Ну ты и выдал, мразота.",
+        f"{mention} когда-то сказал: «{quote}». С тех пор всё пошло по пизде.",
+        f"«{quote}» — сказал {mention}. Аж передёрнуло, блять.",
+        f"Эй, {mention}, «{quote}» — это твой пик, сука?",
+        f"Нашёл в архивах: {mention} ляпнул «{quote}». Стыдно, блять.",
+        f"Ты, {mention}, в тот день выдал: «{quote}». Я запомнил, сука.",
+    ]
+    return html.escape(pick_unique(templates))[:3900]
+
+def tresh_reply(text, name="", db=None, chat_id=None):
     raw = (text or "").strip()
     low = raw.lower()
     if "трешняк" in low:
@@ -275,6 +303,10 @@ def tresh_reply(text, name=""):
     ql = q.lower()
     if any(k in ql for k in PHILO_KEYS):
         return philo_reply(ql, name)
+    if db is not None and random.random() < 0.4:
+        quote = sglypa_quote(db, chat_id)
+        if quote:
+            return quote
     suf = f", {name}" if name else ""
     c = []
     if any(w in ql for w in ("привет", "здарова", "хай", "ку", "доброе утро")):
@@ -347,7 +379,7 @@ def distort_text(text):
 DEFAULT_DB = {
     "players": {}, "quiz": {}, "chats": {}, "proofs": {}, "counters": {"proof": 0},
     "last_forecast_date": None, "last_task_date": None,
-    "recent_media": {}, "recent_msgs": [], "last_mention": 0, "learned": [],
+    "recent_media": {}, "recent_msgs": [], "last_mention": 0, "learned": [], "mimic": {},
 }
 
 def save_db(d):
@@ -455,8 +487,12 @@ def morning_text(db):
 def periodic_msg(db):
     ps = active_players(db) or list(db["players"].values())
     addr = ", ".join(get_mention(p) for p in (ps[:8] if ps and random.random() < 0.4 else random.sample(ps, min(2, len(ps))))) if ps else "эй, падик"
+    if random.random() < 0.5:
+        quote = sglypa_quote(db)
+        if quote:
+            return quote
     topic = random.choice(["как дела", "чё молчим", "кто бухает", "как пройдёт день", "чё по планам на вечер", "когда задания делать будете"])
-    rep = tresh_reply("трешняк " + topic)
+    rep = tresh_reply("трешняк " + topic, db=db)
     return html.escape(f"{addr}, {rep}" if random.random() < 0.5 else f"{rep} {addr}")
 
 def _today_msk():
@@ -466,23 +502,12 @@ def _assign_task(p, today=None):
     today = today or _today_msk()
     text, seed = random.choice(TASKS)
     img = task_img(seed)
-    p["task"] = {
-        "date": today,
-        "text": text,
-        "img": img,
-        "status": "pending",
-        "proof_id": None,
-    }
+    p["task"] = {"date": today, "text": text, "img": img, "status": "pending", "proof_id": None}
     return text, img
 
 def _send_task_dm(uid, p, text, img):
     try:
-        send_photo_safe(
-            int(uid),
-            img,
-            f"🎯 <b>Треш-задание на сегодня</b>\n\n{html.escape(text)}\n\n📸 Когда выполнишь — пришли фото/видео-пруф в этот чат.",
-            seed=uid,
-        )
+        send_photo_safe(int(uid), img, f"🎯 <b>Треш-задание на сегодня</b>\n\n{html.escape(text)}\n\n📸 Когда выполнишь — пришли фото/видео-пруф в этот чат.", seed=uid)
         return True
     except Exception as e:
         print("[GIVE TASK DM]", uid, e)
@@ -493,14 +518,23 @@ def _find_player(db, target):
     if not target:
         return None, None
     for uid, p in db["players"].items():
-        names = {
-            str(uid).lower(),
-            (p.get("username") or "").lower(),
-            (p.get("name") or "").lower(),
-            (p.get("tag") or "").lower(),
-        }
+        names = {str(uid).lower(), (p.get("username") or "").lower(), (p.get("name") or "").lower(), (p.get("tag") or "").lower()}
         if target in names:
             return uid, p
+    return None, None
+
+def _find_in_history(db, chat_id, target):
+    target = (target or "").strip().lower().lstrip("@")
+    if not target:
+        return None, None
+    for m in reversed(db.get("recent_msgs", [])):
+        if str(m.get("chat_id")) != str(chat_id):
+            continue
+        mn = (m.get("mention") or "").lower()
+        if mn == target or mn.lstrip("@") == target or mn == ("@" + target):
+            uid = m.get("uid")
+            if uid:
+                return uid, {"name": m.get("mention") or "бродяга", "username": m.get("mention", "").lstrip("@") if m.get("mention", "").startswith("@") else ""}
     return None, None
 
 def finalize_proof(db, pid, force=False):
@@ -573,7 +607,6 @@ def background_loop():
                 try: send_photo_safe(cid, task_img("elim"), f"☠️ <b>Выбывание</b>\nИгрок <b>{html.escape(name)}</b> покидает игру. Абсурд торжествует, блять.")
                 except Exception as e: print("[ELIM]", e)
             for uid, text, img in to_send:
-                _send_task_dm(uid, db["players"].get(str(uid), {}), text, img) if False else None
                 try: send_photo_safe(int(uid), img, f"🎯 <b>Треш-задание на сегодня</b>\n\n{html.escape(text)}\n\n📸 Пришли фото/видео-пруф в этот чат.")
                 except Exception as e: print("[TASK]", e)
             if to_send and GROUP_CHAT_ID:
@@ -617,7 +650,7 @@ def periodic_distort_loop():
                     fresh = [m for m in db["recent_msgs"] if m.get("text") and len(m["text"]) >= 4 and now - m["ts"] <= 86400 and m["uid"] != BOT_ID]
                     if fresh:
                         chosen = random.choice(fresh[-25:])
-                        db["recent_msgs"] = [m for m in db["recent_msgs"] if now - m["ts"] <= 172800][-150:]
+                        db["recent_msgs"] = [m for m in db["recent_msgs"] if now - m["ts"] <= 172800][-300:]
                         save_db(db)
                 if chosen:
                     txt = distort_text(chosen["text"])
@@ -714,9 +747,50 @@ def cmd_start(message):
     send_photo_safe(
         message.chat.id,
         task_img("start"),
-        "<b>ТрЕшХаУс</b>\n1. Впиши имя.\n2. Тест новичка.\n3. В 20:00 МСК — треш-задание.\n4. Пруф в личку → голосование в беседе.\n5. В 09:00 МСК — доброе утро.\n\nВ беседе напиши «задание» — покажу твоё задание.\n/teach триггер = ответ — научить бота.\n«рейтинг» — рейтинг, «мем» — мем.",
+        "<b>ТрЕшХаУс</b>\n1. Впиши имя.\n2. Тест новичка.\n3. В 20:00 МСК — треш-задание.\n4. Пруф в личку → голосование в беседе.\n5. В 09:00 МСК — доброе утро.\n\nВ беседе: «задание» — твоё задание, «сглыпа» — цитата из прошлых сообщений.\n/teach триггер = ответ — научить бота.\n/mimic @username — бот 10 минут будет отвечать как этот участник.\n«рейтинг» — рейтинг, «мем» — мем.",
         menu_kb(),
     )
+
+@bot.message_handler(commands=["sglypa", "цитата", "вспомни"])
+def cmd_sglypa(message):
+    with DB_LOCK:
+        db = load_db()
+        quote = sglypa_quote(db, str(message.chat.id))
+    if quote:
+        bot.reply_to(message, quote)
+    else:
+        bot.reply_to(message, "Пока нечего вспомнить, блять. Напишите ещё сообщений.")
+
+@bot.message_handler(commands=["mimic", "стань", "мимик", "прикинься"])
+def cmd_mimic(message):
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) < 2:
+        return bot.reply_to(message, "Формат: /mimic @username  или  /mimic имя")
+    target = parts[1].strip()
+    chat_id = str(message.chat.id)
+    with DB_LOCK:
+        db = load_db()
+        uid_f, p = _find_player(db, target)
+        if not p:
+            uid_f, p = _find_in_history(db, chat_id, target)
+        if not p or not uid_f:
+            return bot.reply_to(message, "Не нашёл такого участника.")
+        db.setdefault("mimic", {})[chat_id] = {
+            "uid": uid_f,
+            "mention": get_mention(p),
+            "until": int(time.time()) + MIMIC_SECONDS,
+        }
+        save_db(db)
+    bot.reply_to(message, f"Ок, теперь я <b>{html.escape(get_mention(p))}</b> на 10 минут, блять. Напиши что-нибудь.")
+
+@bot.message_handler(commands=["stopmimic", "хватит"])
+def cmd_stopmimic(message):
+    with DB_LOCK:
+        db = load_db()
+        if str(message.chat.id) in db.get("mimic", {}):
+            db["mimic"].pop(str(message.chat.id), None)
+            save_db(db)
+    bot.reply_to(message, "Всё, я снова бот, блять.")
 
 @bot.message_handler(commands=["mytask", "задание", "zadanie"])
 def cmd_mytask(message):
@@ -1052,19 +1126,72 @@ def on_text(message):
         try:
             with DB_LOCK:
                 db = load_db()
-                db["recent_msgs"].append({"chat_id": message.chat.id, "msg_id": message.message_id, "uid": message.from_user.id, "mention": f"@{message.from_user.username}" if message.from_user.username else message.from_user.first_name, "text": text[:300], "ts": int(time.time())})
-                if len(db["recent_msgs"]) > 150: del db["recent_msgs"][:-150]
+                db["recent_msgs"].append({
+                    "chat_id": message.chat.id,
+                    "msg_id": message.message_id,
+                    "uid": message.from_user.id,
+                    "mention": f"@{message.from_user.username}" if message.from_user.username else (message.from_user.first_name or "бродяга"),
+                    "text": text[:300],
+                    "ts": int(time.time()),
+                })
+                now = int(time.time())
+                db["recent_msgs"] = [m for m in db["recent_msgs"] if now - int(m.get("ts", 0)) <= 7 * 86400][-300:]
                 save_db(db)
-        except Exception: pass
+        except Exception:
+            pass
 
-    # Команды в беседе без слэша
+    # --- МИМИКРИЯ ---
+    if is_group:
+        mimic_reply = None
+        with DB_LOCK:
+            db_m = load_db()
+            mim = db_m.get("mimic", {}).get(str(message.chat.id))
+            if mim:
+                if time.time() < mim.get("until", 0):
+                    t_uid = mim.get("uid")
+                    pool = [
+                        m["text"] for m in db_m.get("recent_msgs", [])
+                        if str(m.get("uid")) == str(t_uid) and m.get("text") and len(m["text"].strip()) >= 5
+                    ]
+                    if pool and random.random() < 0.6:
+                        q = random.choice(pool[-40:])
+                        sw = random.choice(TRASH)
+                        variants = [
+                            f"{q}, {sw}",
+                            f"{q}. {sw}, блять",
+                            f"Я тебе говорю: {q}, {sw}",
+                            f"{q} — вот так, {sw}",
+                            f"{q}, сука, запомни",
+                        ]
+                        mimic_reply = random.choice(variants)
+                else:
+                    db_m["mimic"].pop(str(message.chat.id), None)
+                    save_db(db_m)
+        if mimic_reply:
+            bot.reply_to(message, html.escape(mimic_reply)[:3900])
+            return
+
     if is_group and low in ("рейтинг", "топ", "rating"):
         return cmd_rating(message)
     if is_group and (low == "задание" or low.startswith("задание ") or low in ("моё задание", "мое задание")):
         return cmd_mytask(message)
-    if is_group and re.match(r"^(?:/mem|/meme|мем)(?:\s+.*)?$", text.strip(), re.IGNORECASE | re.DOTALL):
-        m = re.match(r"^(?:/mem|/meme|мем)(?:\s+(.*))?$", text.strip(), re.IGNORECASE | re.DOTALL)
-        return send_meme(message, (m.group(1) or "") if m else "")
+    if is_group and (low in ("сглыпа", "цитата", "вспомни") or low.startswith(("сглыпа ", "цитата ", "вспомни "))):
+        with DB_LOCK:
+            db = load_db()
+            q = sglypa_quote(db, str(message.chat.id))
+        if q:
+            return bot.reply_to(message, q)
+        return bot.reply_to(message, "Пока нечего вспомнить, блять.")
+    if is_group and (low.startswith("стань ") or low.startswith("мимик ") or low.startswith("прикинься ")):
+        parts = text.split(maxsplit=1)
+        if len(parts) > 1:
+            fake = message
+            fake.text = "/mimic " + parts[1]
+            return cmd_mimic(fake)
+    m = re.match(r"^(?:/mem|/meme|мем)(?:\s+.*)?$", text.strip(), re.IGNORECASE | re.DOTALL)
+    if m:
+        m2 = re.match(r"^(?:/mem|/meme|мем)(?:\s+(.*))?$", text.strip(), re.IGNORECASE | re.DOTALL)
+        return send_meme(message, (m2.group(1) or "") if m2 else "")
     if text.startswith("/"):
         return
 
@@ -1095,6 +1222,7 @@ def on_text(message):
         if is_group and any(k in low for k in PHILO_KEYS):
             return bot.reply_to(message, html.escape(philo_reply(text, get_mention(db["players"].get(uid)))))
         p = db["players"].get(uid)
+        db_snapshot = db
 
     trigger = ("трешняк" in low) or (is_group and (reply_me or mention_me))
     if is_group and not trigger:
@@ -1102,7 +1230,7 @@ def on_text(message):
         if (is_q and random.random() < 0.05) or random.random() < 0.01:
             trigger = True
     if trigger:
-        bot.reply_to(message, html.escape(tresh_reply(text, get_mention(p) if p else (message.from_user.first_name or "бродяга"))))
+        bot.reply_to(message, html.escape(tresh_reply(text, get_mention(p) if p else (message.from_user.first_name or "бродяга"), db=db_snapshot, chat_id=str(message.chat.id))))
 
 @bot.callback_query_handler(func=lambda c: True)
 def on_cb(call):
