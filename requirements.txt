@@ -1,1 +1,3 @@
-pyTelegramBotAPI==4.24.0
+text
+pyTelegramBotAPI
+Pillow
