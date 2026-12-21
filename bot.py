@@ -23,8 +23,12 @@ DB_LOCK = threading.Lock()
 WEEK_SECONDS = 7 * 24 * 60 * 60
 TASK_HOUR = 9  # 09:00 по Москве
 
-# Кто сейчас вводит имя или восстанавливает базу (чтобы трешняк не мешал)
+# Кто сейчас вводит имя или восстанавливает базу
 PENDING_ACTIONS = set()
+
+# Кэш инфы о боте
+BOT_ID = None
+BOT_USERNAME = None
 
 # ============ ТЕСТ (25 вопросов) ============
 QUIZ_QUESTIONS = [
@@ -188,7 +192,6 @@ def generate_treshnyak_reply(text):
 
     q = query.lower()
 
-    # выбираем 1-2 обязательных слова из списка
     k = random.choice([1, 2])
     chosen = random.sample(TRASH_WORDS, k)
     w1 = chosen[0]
@@ -272,7 +275,6 @@ def generate_treshnyak_reply(text):
             "на улице опять серо и тоскливо",
         ])
     else:
-        # отвечаем на любой другой вопрос/текст
         words = [w for w in re.findall(r"[а-яёa-z0-9]{3,}", q) if w not in ("трешняк", "это", "как", "что", "мне", "тебя", "твой")]
         topic = max(words, key=len) if words else "твоя тема"
         context = random.choice([
@@ -288,6 +290,35 @@ def generate_treshnyak_reply(text):
         reply = f"{w1.capitalize()}, {context}!"
 
     return reply
+
+def generate_periodic_trash_message(db):
+    players = [p for p in db.get("players", {}).values() if not p.get("eliminated")]
+    if not players:
+        players = list(db.get("players", {}).values())
+
+    if players:
+        picks = random.sample(players, min(2, len(players)))
+        parts = []
+        for p in picks:
+            if p.get("username"):
+                parts.append(f"@{p['username']}")
+            else:
+                parts.append(html.escape(p.get("name", "бродяга")))
+        addr = ", ".join(parts)
+    else:
+        addr = random.choice(["эй, падик", "народ в хате", "вы там чё притихли"])
+
+    topic = random.choice([
+        "как дела", "чё молчим в чате", "кто сегодня бухает",
+        "как пройдет сегодняшний день", "чё по планам на вечер",
+        "когда задания выполнять будете", "кто из вас сегодня самый конченый",
+        "чё за тишина как в морге", "как жизнь в общаге",
+        "кто пойдёт за добавкой", "чё там с бабками у кого",
+    ])
+    reply = generate_treshnyak_reply("трешняк " + topic)
+    if random.random() < 0.5:
+        return html.escape(f"{addr}, {reply}")
+    return html.escape(f"{reply} {addr}")
 
 # ============ БАЗА ============
 DEFAULT_DB = {
@@ -436,6 +467,16 @@ def start_health_server():
 
 bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML")
 
+def ensure_bot_info():
+    global BOT_ID, BOT_USERNAME
+    if BOT_ID is None:
+        try:
+            me = bot.get_me()
+            BOT_ID = me.id
+            BOT_USERNAME = (me.username or "").lower()
+        except Exception as e:
+            print(f"[BOT INFO] {e}")
+
 # ============ БЕЗОПАСНАЯ ОТПРАВКА ФОТО ============
 def send_photo_safe(chat_id, image_url, caption="", reply_markup=None, seed="dark"):
     try:
@@ -488,7 +529,6 @@ def process_expired_votes(db):
 def assign_daily_tasks_loop():
     while True:
         try:
-            # UTC+3 (МСК)
             now = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=3)
             today = now.date().isoformat()
             eliminations = []
@@ -545,6 +585,22 @@ def assign_daily_tasks_loop():
         except Exception as e:
             print(f"[LOOP] {e}")
         time.sleep(300)
+
+# ============ АВТО-ТРЕШНЯК В БЕСЕДУ ============
+def periodic_trash_loop():
+    # первая пауза 10–20 мин после старта, потом каждые 15–35 мин
+    time.sleep(random.randint(10 * 60, 20 * 60))
+    while True:
+        try:
+            if GROUP_CHAT_ID:
+                with DB_LOCK:
+                    db = load_db()
+                    msg = generate_periodic_trash_message(db)
+                if msg:
+                    bot.send_message(int(GROUP_CHAT_ID), msg)
+        except Exception as e:
+            print(f"[PERIODIC TRASH] {e}")
+        time.sleep(random.randint(15 * 60, 35 * 60))
 
 # ============ ПРУФЫ ============
 def proof_target_chat(fallback_chat):
@@ -667,7 +723,7 @@ def cmd_start(message):
             "4. Выполнил → шли фото/видео-пруф боту в личку → беседа голосует 👍/👎.\n"
             "5. Раз в неделю — голосование на вылет.\n\n"
             "Рейтинг в беседе: <code>/rating</code>\n"
-            "Поболтать с матершинником: напиши <code>трешняк</code> и вопрос."
+            "Бот-матершинник сам иногда пишет в беседу и отвечает на вопросы."
         ),
         reply_markup=main_menu_kb(),
         seed="start_trash",
@@ -728,24 +784,6 @@ def cmd_rating(message):
         send_photo_safe(message.chat.id, task_image("rating_panelka"), caption="<b>РЕЙТИНГ ТРЭШ-ХАУСА</b>", seed="rating")
         bot.send_message(message.chat.id, text)
 
-# ============ ТРЕШНЯК-МАТЕРШИННИК ============
-@bot.message_handler(
-    func=lambda m: (
-        m.text
-        and "трешняк" in m.text.lower()
-        and str(m.from_user.id) not in PENDING_ACTIONS
-        and not any(
-            m.text.lower().startswith(cmd)
-            for cmd in ("/start", "/game", "/menu", "/quiz", "/mytask",
-                        "/alltasks", "/rating", "/top", "/рейтинг",
-                        "/backup", "/restore")
-        )
-    )
-)
-def treshnyak_handler(message):
-    reply = generate_treshnyak_reply(message.text)
-    bot.reply_to(message, html.escape(reply))
-
 # ============ БЭКАП / ВОССТАНОВЛЕНИЕ ============
 @bot.message_handler(commands=["backup"])
 def cmd_backup(message):
@@ -783,6 +821,60 @@ def do_restore(message):
         bot.reply_to(message, "✅ База восстановлена!")
     except Exception as e:
         bot.reply_to(message, f"Ошибка: {e}")
+
+# ============ ТРЕШНЯК В ЧАТЕ (С ТРИГГЕРОМ И БЕЗ) ============
+@bot.message_handler(content_types=["text"])
+def chat_text_handler(message):
+    text = message.text or ""
+    if not text:
+        return
+    if message.from_user and message.from_user.is_bot:
+        return
+    uid = str(message.from_user.id)
+    if uid in PENDING_ACTIONS:
+        return
+    if text.startswith("/"):
+        return
+
+    low = text.lower()
+    is_group = message.chat.type in ("group", "supergroup")
+
+    ensure_bot_info()
+    reply_to_me = bool(
+        message.reply_to_message
+        and BOT_ID
+        and message.reply_to_message.from_user
+        and message.reply_to_message.from_user.id == BOT_ID
+    )
+    mention_me = bool(BOT_USERNAME and ("@" + BOT_USERNAME) in low)
+
+    trigger = False
+
+    if "трешняк" in low:
+        trigger = True
+    elif is_group:
+        if reply_to_me or mention_me:
+            trigger = True
+        else:
+            is_question = (
+                "?" in text
+                or any(w in low for w in [
+                    "как дела", "привет", "здарова", "хай", "ку",
+                    "че как", "чё как", "как ты", "что думаешь",
+                    "погадай", "как пройдет", "как пройдёт",
+                    "че будет", "чё будет", "как жизнь",
+                ])
+            )
+            if is_question and random.random() < 0.65:
+                trigger = True
+            elif random.random() < 0.12:
+                trigger = True
+
+    if not trigger:
+        return
+
+    reply = generate_treshnyak_reply(text)
+    bot.reply_to(message, html.escape(reply))
 
 # ============ CALLBACKS ============
 @bot.callback_query_handler(func=lambda call: True)
@@ -1057,5 +1149,7 @@ def on_callback(call):
 # ============ СТАРТ ============
 if __name__ == "__main__":
     start_health_server()
+    ensure_bot_info()
     threading.Thread(target=assign_daily_tasks_loop, daemon=True).start()
+    threading.Thread(target=periodic_trash_loop, daemon=True).start()
     bot.infinity_polling(skip_pending=True, timeout=30, long_polling_timeout=30)
