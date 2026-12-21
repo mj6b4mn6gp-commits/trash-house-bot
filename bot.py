@@ -219,7 +219,6 @@ PHILO_ENDINGS = [
     "Камю бы оценил или послал нахуй, блять.",
     "Ницше одобряет или нет, он был сложный, сука.",
 ]
-
 PHILO_KEYS = [
     "смысл", "зачем жить", "зачем я", "бренность", "смерть", "умереть", "вечность",
     "тлен", "абсурд", "бессмыслен", "пустота", "суета", "камю", "ницше", "сартр",
@@ -283,9 +282,7 @@ def tresh_reply(text, name=""):
     elif any(w in ql for w in ("как дела", "как ты", "че как", "чё как", "как жизнь")):
         c += [f"Да нормально{suf}, слежу за вами. А у тебя как?", f"Как обычно: то норм, то всех послать хочется. Ты сам как?"]
     elif any(w in ql for w in ("погадай", "прогноз", "как пройдет", "как пройдёт", "что меня ждет")):
-        c += [
-            f"Слушай{suf}, расклад такой: {pick_unique(FORECAST_PHRASES)} {random.choice(TRASH)}."
-        ]
+        c += [f"Слушай{suf}, расклад такой: {pick_unique(FORECAST_PHRASES)} {random.choice(TRASH)}."]
     elif any(w in ql for w in ("деньги", "бабки", "зарплата", "долг", "кредит", "крипта", "ставки")):
         c += [f"С бабками как всегда{suf}: пришли и ушли, не строй иллюзий.", f"Не лезь в сомнительные схемы{suf}, потом жалеть будешь."]
     elif any(w in ql for w in ("работа", "учеба", "учёба", "сессия", "начальник", "экзамен")):
@@ -402,6 +399,7 @@ def menu_kb():
         types.InlineKeyboardButton("Сдать пруф", callback_data="m:submit"),
         types.InlineKeyboardButton("Голосование на вылет", callback_data="m:vpanel"),
         types.InlineKeyboardButton("Старт недели (админ)", callback_data="m:lock"),
+        types.InlineKeyboardButton("Выдать задания (админ)", callback_data="m:givepanel"),
     )
     return kb
 
@@ -411,8 +409,8 @@ def start_health():
         def do_GET(self):
             self.send_response(200); self.end_headers(); self.wfile.write(b"OK")
         def log_message(self, *a): return
-    HTTPServer(("0.0.0.0", port), H).serve_forever_threaded = None
-    threading.Thread(target=HTTPServer(("0.0.0.0", port), H).serve_forever, daemon=True).start()
+    server = HTTPServer(("0.0.0.0", port), H)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
 
 bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML")
 
@@ -461,6 +459,50 @@ def periodic_msg(db):
     rep = tresh_reply("трешняк " + topic)
     return html.escape(f"{addr}, {rep}" if random.random() < 0.5 else f"{rep} {addr}")
 
+def _today_msk():
+    return (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=3)).date().isoformat()
+
+def _assign_task(p, today=None):
+    today = today or _today_msk()
+    text, seed = random.choice(TASKS)
+    img = task_img(seed)
+    p["task"] = {
+        "date": today,
+        "text": text,
+        "img": img,
+        "status": "pending",
+        "proof_id": None,
+    }
+    return text, img
+
+def _send_task_dm(uid, p, text, img):
+    try:
+        send_photo_safe(
+            int(uid),
+            img,
+            f"🎯 <b>Треш-задание на сегодня</b>\n\n{html.escape(text)}\n\n📸 Когда выполнишь — пришли фото/видео-пруф в этот чат.",
+            seed=uid,
+        )
+        return True
+    except Exception as e:
+        print("[GIVE TASK DM]", uid, e)
+        return False
+
+def _find_player(db, target):
+    target = (target or "").strip().lstrip("@").lower()
+    if not target:
+        return None, None
+    for uid, p in db["players"].items():
+        names = {
+            str(uid).lower(),
+            (p.get("username") or "").lower(),
+            (p.get("name") or "").lower(),
+            (p.get("tag") or "").lower(),
+        }
+        if target in names:
+            return uid, p
+    return None, None
+
 def finalize_proof(db, pid, force=False):
     pr = db["proofs"].get(pid)
     if not pr or pr.get("status") != "voting":
@@ -488,7 +530,6 @@ def background_loop():
             to_send, proof_res, forecast, elims = [], [], None, []
             with DB_LOCK:
                 db = load_db()
-                # закрыть просроченные голосования на вылет
                 for cid, ch in db["chats"].items():
                     v = ch.get("vote")
                     if v and v.get("active") and time.time() >= v.get("ends_at", 0):
@@ -501,7 +542,6 @@ def background_loop():
                             if vic in db["players"] and not db["players"][vic].get("eliminated"):
                                 db["players"][vic]["eliminated"] = True
                                 elims.append((cid, vic, get_name(db["players"][vic])))
-                # завершить пруфы
                 for pid, pr in list(db["proofs"].items()):
                     if pr.get("status") == "voting":
                         expired = time.time() >= pr.get("ends_at", 0)
@@ -510,20 +550,18 @@ def background_loop():
                             txt = finalize_proof(db, pid, True)
                             if txt:
                                 proof_res.append((pr["group_chat_id"], txt))
-                # 09:00 — доброе утро
                 if GROUP_CHAT_ID and now.hour == MORNING_HOUR and db.get("last_forecast_date") != today:
                     forecast = morning_text(db)
                     db["last_forecast_date"] = today
-                # 20:00 — задания
-                if now.hour >= TASK_HOUR and db.get("last_task_date") != today:
+                if now.hour >= TASK_HOUR:
                     for uid, p in db["players"].items():
                         if p.get("eliminated"):
                             continue
-                        text, seed = random.choice(TASKS)
-                        img = task_img(seed)
-                        p["task"] = {"date": today, "text": text, "img": img, "status": "pending", "proof_id": None}
+                        cur = p.get("task") or {}
+                        if cur.get("date") == today:
+                            continue
+                        text, img = _assign_task(p, today)
                         to_send.append((uid, text, img))
-                    db["last_task_date"] = today
                 save_db(db)
             for cid, txt in proof_res:
                 try: bot.send_message(int(cid), txt)
@@ -535,6 +573,7 @@ def background_loop():
                 try: send_photo_safe(cid, task_img("elim"), f"☠️ <b>Выбывание</b>\nИгрок <b>{html.escape(name)}</b> покидает игру. Абсурд торжествует, блять.")
                 except Exception as e: print("[ELIM]", e)
             for uid, text, img in to_send:
+                _send_task_dm(uid, db["players"].get(str(uid), {}), text, img) if False else None
                 try: send_photo_safe(int(uid), img, f"🎯 <b>Треш-задание на сегодня</b>\n\n{html.escape(text)}\n\n📸 Пришли фото/видео-пруф в этот чат.")
                 except Exception as e: print("[TASK]", e)
             if to_send and GROUP_CHAT_ID:
@@ -635,7 +674,7 @@ def on_media(message):
     kb.add(types.InlineKeyboardButton("👍 Выполнено", callback_data=f"pv:1:{pid}"), types.InlineKeyboardButton("👎 Не верю", callback_data=f"pv:0:{pid}"))
     cap = f"📣 <b>{html.escape(mention)}</b> сдаёт задание:\n\n🎯 {html.escape(task_text)}\n\nГолосуем 👍/👎. Минимум {PROOF_MIN_VOTES} голосов, итоги через сутки."
     try:
-        sent = bot.send_photo(int(target), file_id, caption=cap, reply_markup=kb) if ptype == "photo" else bot.send_video(int(target), file_id, caption=cap, reply_markup=kb)
+        bot.send_photo(int(target), file_id, caption=cap, reply_markup=kb) if ptype == "photo" else bot.send_video(int(target), file_id, caption=cap, reply_markup=kb)
         bot.reply_to(message, "✅ Пруф отправлен в беседу!")
     except Exception as e:
         print("[PROOF SEND]", e)
@@ -654,6 +693,7 @@ def save_name(message, uid):
         if not name or name.startswith("/"):
             bot.reply_to(message, "Имя пустое.")
             return
+        today = _today_msk()
         with DB_LOCK:
             db = load_db()
             p = db["players"].setdefault(uid, {
@@ -662,25 +702,50 @@ def save_name(message, uid):
             })
             p["name"] = name
             p["username"] = message.from_user.username or ""
+            text, img = _assign_task(p, today)
             save_db(db)
         bot.reply_to(message, f"Записал как <b>{html.escape(name)}</b>.", reply_markup=menu_kb())
+        _send_task_dm(uid, p, text, img)
     finally:
         PENDING.discard(str(uid))
 
 @bot.message_handler(commands=["start", "menu", "game"])
 def cmd_start(message):
-    send_photo_safe(message.chat.id, task_img("start"), "<b>ТрЕшХаУс</b>\n1. Впиши имя.\n2. Тест новичка.\n3. В 20:00 МСК — треш-задание.\n4. Пруф в личку → голосование в беседе.\n5. В 09:00 МСК — доброе утро.\n\n/teach триггер = ответ — научить бота.\n/rating — рейтинг. «мем» — мем.", menu_kb())
+    send_photo_safe(
+        message.chat.id,
+        task_img("start"),
+        "<b>ТрЕшХаУс</b>\n1. Впиши имя.\n2. Тест новичка.\n3. В 20:00 МСК — треш-задание.\n4. Пруф в личку → голосование в беседе.\n5. В 09:00 МСК — доброе утро.\n\nВ беседе напиши «задание» — покажу твоё задание.\n/teach триггер = ответ — научить бота.\n«рейтинг» — рейтинг, «мем» — мем.",
+        menu_kb(),
+    )
 
-@bot.message_handler(commands=["mytask"])
+@bot.message_handler(commands=["mytask", "задание", "zadanie"])
 def cmd_mytask(message):
-    uid = str(message.from_user.id)
+    text = message.text or ""
+    parts = text.split(maxsplit=1)
+    uid_sender = str(message.from_user.id)
+    target_arg = parts[1].strip() if len(parts) > 1 else ""
+    low_first = text.lower().strip()
+    if low_first.startswith("моё задание") or low_first.startswith("мое задание"):
+        target_arg = ""
     with DB_LOCK:
         db = load_db()
-        p = db["players"].get(uid)
-        t = p and p.get("task")
-    if not t:
-        return bot.send_message(message.chat.id, "Задания нет.")
-    send_photo_safe(message.chat.id, t["img"], f"📅 <b>Задание на {t['date']}</b>\n\n{html.escape(t['text'])}\nСтатус: {t['status']}", seed=uid)
+        if target_arg:
+            t_uid, p = _find_player(db, target_arg)
+            if not p:
+                return bot.reply_to(message, "Игрок не найден.")
+        else:
+            t_uid = uid_sender
+            p = db["players"].get(uid_sender)
+            if not p:
+                return bot.reply_to(message, "Сначала впиши имя через /start → «Вписать имя».")
+        t = p.get("task")
+        name = get_mention(p)
+        if not t:
+            return bot.reply_to(message, f"У <b>{html.escape(name)}</b> пока нет задания. Дождись 20:00 МСК или пусть админ выдаст.")
+        status_map = {"pending": "⏳ ожидает", "voting": "🗳 на голосовании", "done": "✅ засчитано", "failed": "❌ провалено"}
+        st = status_map.get(t.get("status"), t.get("status"))
+        cap = f"📅 <b>Задание для {html.escape(name)}</b> на {t.get('date')}\n\n🎯 {html.escape(t.get('text',''))}\n\nСтатус: {st}"
+        send_photo_safe(message.chat.id, t["img"], cap, seed=t_uid)
 
 @bot.message_handler(commands=["alltasks"])
 def cmd_alltasks(message):
@@ -709,6 +774,64 @@ def cmd_rating(message):
     else:
         send_photo_safe(message.chat.id, task_img("rating"), "<b>РЕЙТИНГ</b>", seed="rating")
         bot.send_message(message.chat.id, txt)
+
+@bot.message_handler(commands=["tasksall"])
+def cmd_tasksall(message):
+    if not is_admin(message.from_user.id):
+        return
+    today = _today_msk()
+    sent, failed = 0, 0
+    with DB_LOCK:
+        db = load_db()
+        for uid, p in db["players"].items():
+            if p.get("eliminated"):
+                continue
+            text, img = _assign_task(p, today)
+            if _send_task_dm(uid, p, text, img):
+                sent += 1
+            else:
+                failed += 1
+        save_db(db)
+    bot.reply_to(message, f"✅ Задания выданы всем: {sent}. Не доставлено: {failed}.\nНапишите в чат «задание», чтобы увидеть своё.")
+    if message.chat.type in ("group", "supergroup"):
+        bot.send_message(message.chat.id, "уебки, задания выданы! Напишите «задание» в чат, чтобы посмотреть своё.")
+
+@bot.message_handler(commands=["taskself"])
+def cmd_taskself(message):
+    if not is_admin(message.from_user.id):
+        return
+    uid = str(message.from_user.id)
+    with DB_LOCK:
+        db = load_db()
+        p = db["players"].get(uid)
+        if not p:
+            return bot.reply_to(message, "Сначала впиши имя через /start → «Вписать имя».")
+        text, img = _assign_task(p)
+        save_db(db)
+    _send_task_dm(uid, p, text, img)
+    bot.reply_to(message, "✅ Задание отправлено тебе в личку. Напиши «задание» в чат, чтобы увидеть.")
+
+@bot.message_handler(commands=["task"])
+def cmd_task_one(message):
+    if not is_admin(message.from_user.id):
+        return
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) < 2:
+        return bot.reply_to(message, "Формат: /task имя  или  /task @username  или  /task uid")
+    target = parts[1].strip()
+    with DB_LOCK:
+        db = load_db()
+        found_uid, found_p = _find_player(db, target)
+        if not found_p:
+            return bot.reply_to(message, "Игрок не найден.")
+        if found_p.get("eliminated"):
+            return bot.reply_to(message, "Игрок выгнан. Сначала /unban.")
+        text, img = _assign_task(found_p)
+        save_db(db)
+    ok = _send_task_dm(found_uid, found_p, text, img)
+    bot.reply_to(message, "✅ Задание отправлено." if ok else "⚠️ Не смог написать игроку в личку.")
+    if message.chat.type in ("group", "supergroup"):
+        bot.send_message(message.chat.id, f"🎯 <b>{html.escape(get_mention(found_p))}</b> получил задание! Напиши «задание» в чат, чтобы посмотреть.")
 
 @bot.message_handler(commands=["teach", "учи", "научи"])
 def cmd_teach(message):
@@ -776,20 +899,15 @@ def cmd_unban(message):
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) < 2:
         return bot.reply_to(message, "Использование: /unban имя | @username | uid")
-    target = parts[1].strip().lstrip("@").lower()
+    target = parts[1].strip()
     with DB_LOCK:
         db = load_db()
-        found = None
-        for uid, p in db["players"].items():
-            names = {str(uid).lower(), (p.get("username") or "").lower(), (p.get("name") or "").lower(), (p.get("tag") or "").lower()}
-            if target in names:
-                p["eliminated"] = False
-                found = get_name(p)
-                break
-        if not found:
+        uid_f, p = _find_player(db, target)
+        if not p:
             return bot.reply_to(message, "Игрок не найден.")
+        p["eliminated"] = False
         save_db(db)
-    bot.reply_to(message, f"✅ Игрок <b>{html.escape(found)}</b> разбанен.")
+    bot.reply_to(message, f"✅ Игрок <b>{html.escape(get_name(p))}</b> разбанен.")
 
 @bot.message_handler(commands=["banned"])
 def cmd_banned(message):
@@ -828,6 +946,25 @@ def do_restore(message):
         bot.reply_to(message, f"Ошибка: {e}")
     finally:
         PENDING.discard(str(message.from_user.id))
+
+def do_give_one(message, admin_uid):
+    try:
+        if str(message.from_user.id) != admin_uid:
+            return
+        target = (message.text or "").strip()
+        with DB_LOCK:
+            db = load_db()
+            found_uid, found_p = _find_player(db, target)
+            if not found_p:
+                return bot.reply_to(message, "Игрок не найден.")
+            if found_p.get("eliminated"):
+                return bot.reply_to(message, "Игрок выгнан. Сначала /unban.")
+            text, img = _assign_task(found_p)
+            save_db(db)
+        ok = _send_task_dm(found_uid, found_p, text, img)
+        bot.reply_to(message, "✅ Задание отправлено." if ok else "⚠️ Не смог написать в личку.")
+    finally:
+        PENDING.discard(str(admin_uid))
 
 def _load_font(size):
     for p in ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"):
@@ -907,11 +1044,11 @@ def cmd_mem(message):
 def on_text(message):
     if not message.text or (message.from_user and message.from_user.is_bot): return
     uid, text = str(message.from_user.id), message.text
-    if uid in PENDING or text.startswith("/"): return
+    if uid in PENDING: return
     low = text.lower().strip()
     is_group = message.chat.type in ("group", "supergroup")
 
-    if is_group and len(text.strip()) >= 4:
+    if is_group and len(text.strip()) >= 4 and not text.startswith("/"):
         try:
             with DB_LOCK:
                 db = load_db()
@@ -920,12 +1057,16 @@ def on_text(message):
                 save_db(db)
         except Exception: pass
 
-    if is_group and (low in ("рейтинг", "топ", "rating") or low.startswith("/rating")):
+    # Команды в беседе без слэша
+    if is_group and low in ("рейтинг", "топ", "rating"):
         return cmd_rating(message)
-
-    m = re.match(r"^(?:/mem|/meme|мем)(?:\s+(.*))?$", text.strip(), re.IGNORECASE | re.DOTALL)
-    if m:
-        return send_meme(message, m.group(1) or "")
+    if is_group and (low == "задание" or low.startswith("задание ") or low in ("моё задание", "мое задание")):
+        return cmd_mytask(message)
+    if is_group and re.match(r"^(?:/mem|/meme|мем)(?:\s+.*)?$", text.strip(), re.IGNORECASE | re.DOTALL):
+        m = re.match(r"^(?:/mem|/meme|мем)(?:\s+(.*))?$", text.strip(), re.IGNORECASE | re.DOTALL)
+        return send_meme(message, (m.group(1) or "") if m else "")
+    if text.startswith("/"):
+        return
 
     ensure_bot()
     reply_me = bool(message.reply_to_message and BOT_ID and message.reply_to_message.from_user and message.reply_to_message.from_user.id == BOT_ID)
@@ -938,7 +1079,6 @@ def on_text(message):
 
     with DB_LOCK:
         db = load_db()
-        # обученные фразы
         lrn = None
         for x in db["learned"]:
             tr = x["trigger"].lower()
@@ -1017,6 +1157,57 @@ def on_cb(call):
             pr["yes" if vote else "no"] += 1
             y, n = pr["yes"], pr["no"]; save_db(db)
         bot.answer_callback_query(call.id, f"Голос учтён (👍{y} 👎{n}). Нужно минимум {PROOF_MIN_VOTES}, итоги через сутки.")
+        return
+    if data == "m:givepanel":
+        if not is_admin(call.from_user.id):
+            return bot.answer_callback_query(call.id, "Только для админа", show_alert=True)
+        kb2 = types.InlineKeyboardMarkup(row_width=1)
+        kb2.add(
+            types.InlineKeyboardButton("📢 Всем игрокам", callback_data="m:giveall"),
+            types.InlineKeyboardButton("👤 Себе", callback_data="m:giveself"),
+            types.InlineKeyboardButton("🎯 Конкретному игроку", callback_data="m:giveone"),
+        )
+        bot.answer_callback_query(call.id)
+        bot.send_message(call.message.chat.id, "Кому выдать задания?", reply_markup=kb2)
+        return
+    if data == "m:giveall":
+        if not is_admin(call.from_user.id):
+            return bot.answer_callback_query(call.id, "Только для админа", show_alert=True)
+        bot.answer_callback_query(call.id)
+        today = _today_msk()
+        sent, failed = 0, 0
+        with DB_LOCK:
+            db = load_db()
+            for u, p in db["players"].items():
+                if p.get("eliminated"): continue
+                text, img = _assign_task(p, today)
+                if _send_task_dm(u, p, text, img): sent += 1
+                else: failed += 1
+            save_db(db)
+        bot.send_message(call.message.chat.id, f"✅ Выдано всем: {sent}. Не доставлено: {failed}.\nНапишите «задание» в чат, чтобы посмотреть своё.")
+        return
+    if data == "m:giveself":
+        if not is_admin(call.from_user.id):
+            return bot.answer_callback_query(call.id, "Только для админа", show_alert=True)
+        bot.answer_callback_query(call.id)
+        u = str(call.from_user.id)
+        with DB_LOCK:
+            db = load_db()
+            p = db["players"].get(u)
+            if not p: return bot.send_message(call.message.chat.id, "Сначала впиши имя.")
+            text, img = _assign_task(p)
+            save_db(db)
+        _send_task_dm(u, p, text, img)
+        bot.send_message(call.message.chat.id, "✅ Задание отправлено тебе в личку. Напиши «задание» в чат, чтобы увидеть.")
+        return
+    if data == "m:giveone":
+        if not is_admin(call.from_user.id):
+            return bot.answer_callback_query(call.id, "Только для админа", show_alert=True)
+        bot.answer_callback_query(call.id)
+        admin_uid = str(call.from_user.id)
+        PENDING.add(admin_uid)
+        msg = bot.send_message(call.message.chat.id, "Напиши имя, @username или uid игрока:")
+        bot.register_next_step_handler(msg, do_give_one, admin_uid)
         return
     if data == "m:lock":
         if not is_admin(call.from_user.id): return bot.answer_callback_query(call.id, "Только админ", show_alert=True)
