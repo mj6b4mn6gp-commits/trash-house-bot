@@ -3,8 +3,10 @@ import html
 import json
 import os
 import random
+import re
 import threading
 import time
+import zlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import telebot
 from telebot import types
@@ -19,9 +21,12 @@ GROUP_CHAT_ID = os.environ.get("GROUP_CHAT_ID", "").strip()
 DB_FILE = "db.json"
 DB_LOCK = threading.Lock()
 WEEK_SECONDS = 7 * 24 * 60 * 60
-TASK_HOUR = 9  # 09:00 — время раздачи заданий
+TASK_HOUR = 9  # 09:00 по Москве
 
-# ============ ТЕСТ (25 вопросов, self-report) ============
+# Кто сейчас вводит имя или восстанавливает базу (чтобы трешняк не мешал)
+PENDING_ACTIONS = set()
+
+# ============ ТЕСТ (25 вопросов) ============
 QUIZ_QUESTIONS = [
     ("Вы юзали?", 3),
     ("У вас был секс на улице?", 1),
@@ -52,14 +57,14 @@ QUIZ_QUESTIONS = [
 QUIZ_MAX = sum(p for _, p in QUIZ_QUESTIONS)  # 81
 
 QUIZ_TITLES = [
-    (10,  "🐣 Домашний пирожочек",
-          "Ты вообще случайно сюда зашёл. Для тебя трэш — забыть пакет на кассе или лечь спать после двух ночи."),
-    (25,  "🎒 Юный авантюрист",
-          "Пару раз жизнь помотала, есть что вспомнить на вписке, но в целом всё культурно и без криминала."),
-    (45,  "🍺 Ветеран вписок",
-          "Уважаемый человек на районе. Местами было страшно, местами стыдно, но зато какой лор!"),
-    (65,  "👑 Мастер ТрЕшХаУсА",
-          "Тебе давно пора заводить свой канал и собирать донаты. Удивительно, что ты до сих пор на свободе и в здравом уме."),
+    (10, "🐣 Домашний пирожочек",
+         "Ты вообще случайно сюда зашёл. Для тебя трэш — забыть пакет на кассе или лечь спать после двух ночи."),
+    (25, "🎒 Юный авантюрист",
+         "Пару раз жизнь помотала, есть что вспомнить на вписке, но в целом всё культурно и без криминала."),
+    (45, "🍺 Ветеран вписок",
+         "Уважаемый человек на районе. Местами было страшно, местами стыдно, но зато какой лор!"),
+    (65, "👑 Мастер ТрЕшХаУсА",
+         "Тебе давно пора заводить свой канал и собирать донаты. Удивительно, что ты до сих пор на свободе и в здравом уме."),
     (999, "🔥 Легенда, выживший вопреки",
           "Ты прошёл эту игру на ультра-харде. Срочно надиктовывай биографию, пока не забыл."),
 ]
@@ -104,15 +109,192 @@ TASKS = [
     ("Сделать селфи с 5 незнакомцами за 10 минут", "selfie5"),
 ]
 
+# ============ МРАЧНЫЕ КАРТИНКИ РОССИИ ============
+TASK_IMG_TAGS = {
+    "drunk": "alcohol,bottle,street,dark",
+    "shoes_road": "russia,road,night,dark",
+    "dogface": "russia,podezd,panelka,dark",
+    "quadro": "russia,dvor,night,panelka",
+    "sleep_street": "homeless,bench,street,russia",
+    "fountain": "russia,night,water,dark",
+    "mud": "russia,dvor,gryaz,dark",
+    "shave": "russia,panelka,bathroom,old",
+    "dye": "russia,podezd,graffiti,dark",
+    "beggar": "homeless,russia,metro,street",
+    "roof": "russia,roof,night,panelka",
+    "slippers": "russia,podezd,panelka,old",
+    "chug": "alcohol,drunk,party,night",
+    "onion": "russia,kitchen,old,panelka",
+    "lemon": "russia,kitchen,panelka,dark",
+    "excall": "russia,night,phone,dark",
+    "spam": "russia,night,phone,street",
+    "anthem": "russia,street,winter,night",
+    "tattoo": "russia,podezd,graffiti,wall",
+    "pillow": "russia,dvor,night,panelka",
+    "drunk_act": "drunk,street,night,russia",
+    "cafe": "russia,cafe,night,old",
+    "karaoke": "russia,karaoke,night,dark",
+    "pajama_store": "russia,store,night,panelka",
+    "scream": "russia,forest,night,dark",
+    "grandpa": "russia,old,man,street",
+    "hug": "russia,street,homeless,night",
+    "lift": "russia,street,people,night",
+    "chastushka": "russia,store,panelka,old",
+    "selfie5": "russia,street,group,night",
+}
+
+DARK_TAG_POOL = [
+    "russia,panelka,dark",
+    "russia,podezd,night",
+    "russia,street,winter,dark",
+    "russia,dvor,alcohol",
+    "homeless,street,russia",
+    "gopnik,russia,street",
+    "russia,night,alley",
+    "ussr,building,dark",
+    "russia,smoke,street",
+    "russia,metro,night",
+    "alcohol,bottle,street,dark",
+    "russia,village,old,dark",
+    "brutalism,building,russia",
+    "russia,rain,street,night",
+    "russia,railway,night",
+]
+
 def task_image(seed):
-    return f"https://picsum.photos/seed/{seed}/800/600"
+    seed_s = str(seed)
+    tag = TASK_IMG_TAGS.get(seed_s)
+    if not tag:
+        tag = DARK_TAG_POOL[zlib.crc32(seed_s.encode()) % len(DARK_TAG_POOL)]
+    lock = (zlib.crc32(seed_s.encode()) % 9000) + 1
+    return f"https://loremflickr.com/800/600/{tag}?lock={lock}"
+
+def fallback_image(seed):
+    lock = (zlib.crc32(str(seed).encode()) % 9000) + 1
+    return f"https://picsum.photos/seed/{lock}/800/600?grayscale&blur=1"
+
+# ============ МАТЕРШИННИК "ТРЕШНЯК" ============
+TRASH_WORDS = [
+    "сука", "блять", "пиздец", "уебище", "гандон", "мразота",
+    "давалка", "шалава", "грязнулька", "шлюха", "пидор",
+    "ебень", "марамойка", "швабра", "пидорок", "униженный петух",
+]
+
+def generate_treshnyak_reply(text):
+    raw = (text or "").strip()
+    low = raw.lower()
+    idx = low.find("трешняк")
+    query = raw[idx + len("трешняк"):].strip(" ,.!?-—:;") if idx != -1 else raw
+
+    q = query.lower()
+
+    # выбираем 1-2 обязательных слова из списка
+    k = random.choice([1, 2])
+    chosen = random.sample(TRASH_WORDS, k)
+    w1 = chosen[0]
+    w2 = chosen[1] if len(chosen) > 1 else ""
+
+    greetings = ["привет", "здарова", "хай", "ку", "доброе утро", "добрый день", "добрый вечер"]
+    how_are = ["как дела", "как ты", "че как", "чё как", "как жизнь", "как настроение", "как сам", "как сама"]
+    fortune = ["день", "пройдет", "пройдёт", "гадание", "погадай", "судьба", "будущее", "что меня ждет", "что будет", "прогноз", "удача"]
+    money = ["деньги", "бабки", "зарплата", "долг", "кредит", "ставки", "крипта"]
+    work = ["работа", "учеба", "учёба", "сессия", "начальник", "шеф", "экзамен", "пара"]
+    love = ["любовь", "отношения", "бывшая", "бывший", "девушка", "парень", "свидание", "секс"]
+    weather = ["погода", "холодно", "дождь", "зима", "лето", "завтра"]
+
+    context = ""
+
+    if any(w in q for w in greetings):
+        context = random.choice([
+            "привет-привет, чё припёрся в наш падик",
+            "здарова, чё как сам, чё молчишь как в кредитном отделении",
+            "привет, давно тебя тут не было, уже думали ты в дурку загремел",
+        ])
+    elif any(w in q for w in how_are):
+        context = random.choice([
+            "дела как в падике в три ночи — свет мигает, соседи орут, но жить можно",
+            "дела нормально, только настроение как у бомжа на морозе",
+            "дела пиздато, но лучше не спрашивай, а то расскажу всю биографию",
+            "как дела? Как в коммуналке после отключения горячей воды",
+        ])
+    elif any(w in q for w in fortune):
+        morning = random.choice([
+            "автобус уйдёт прямо перед носом",
+            "сосед сверху включит перфоратор в 7 утра",
+            "в падике опять кто-то разобьёт лампочку",
+            "кошелёк окажется пустым, как холодильник у студента",
+            "будильник ты проспишь, как последняя шалава",
+        ])
+        afternoon = random.choice([
+            "начальник или препод вынесет весь мозг",
+            "в магазине опять всё подорожает",
+            "друг попросит в долг до получки",
+            "интернет отвалится в самый нужный момент",
+            "в столовке кончится еда",
+        ])
+        evening = random.choice([
+            "ждёт лавочка с пивом и философские разговоры про смысл жизни",
+            "бывшая/бывший напомнит о себе",
+            "придётся тащиться через весь город в час пик",
+            "соседи устроят гулянку без тебя",
+            "кредитка напомнит о своём существовании",
+        ])
+        night = random.choice([
+            "сон будет странный, как программа по НТВ",
+            "приснится работа или учёба",
+            "телефон сядет в самый неподходящий момент",
+            "будешь втыкать в потолок до трёх ночи",
+        ])
+        context = (f"Насчёт твоего дня гадание такое: утром — {morning}; "
+                   f"днём — {afternoon}; вечером — {evening}; а ночью — {night}.")
+    elif any(w in q for w in money):
+        context = random.choice([
+            "с бабками беда — уйдут как вода в унитаз, ещё и должен останешься",
+            "деньги придут и тут же уйдут на долги, кредиты и прочую хуйню",
+            "про финансы лучше не начинай, а то инфаркт схватишь",
+        ])
+    elif any(w in q for w in work):
+        context = random.choice([
+            "на работе/учёбе будет весело, как на пожаре в дурдоме",
+            "начальник будет докапываться до всего, даже до твоей рожи",
+            "учёба/работа — сплошная нервотрёпка, готовься",
+        ])
+    elif any(w in q for w in love):
+        context = random.choice([
+            "в любви будет полный бардак, как в общаге после пьянки",
+            "бывшая/бывший всплывёт как говно в проруби",
+            "свидание пройдёт странно, но запомнится",
+        ])
+    elif any(w in q for w in weather):
+        context = random.choice([
+            "погода будет мрачная, как стены в панельке",
+            "будет холодно и сыро, как в подъезде без окон",
+            "на улице опять серо и тоскливо",
+        ])
+    else:
+        # отвечаем на любой другой вопрос/текст
+        words = [w for w in re.findall(r"[а-яёa-z0-9]{3,}", q) if w not in ("трешняк", "это", "как", "что", "мне", "тебя", "твой")]
+        topic = max(words, key=len) if words else "твоя тема"
+        context = random.choice([
+            f"Насчёт «{topic}» — будет полный бардак, но потом разгребёшься",
+            f"«{topic}» — это как падик без света: страшно, но пройти можно",
+            f"По поводу «{topic}» — не надейся на лучшее, готовься к веселому",
+            f"Тут про «{topic}» можно сказать одно — будет очень бурно",
+        ])
+
+    if w2:
+        reply = f"{w1.capitalize()}, {context}, {w2}!"
+    else:
+        reply = f"{w1.capitalize()}, {context}!"
+
+    return reply
 
 # ============ БАЗА ============
 DEFAULT_DB = {
-    "players": {},       # uid -> {name, username, score, zero, quiz_done, quiz_score, eliminated, last_task_date, current_task}
-    "quiz_progress": {}, # uid -> {index, score}
-    "chats": {},         # chat_id -> {roster_locked, vote: {active, ends_at, topic, ballots}}
-    "proofs": {},        # proof_id -> {uid, task, date, status, yes, no, voters, group_chat_id, group_message_id}
+    "players": {},
+    "quiz_progress": {},
+    "chats": {},
+    "proofs": {},
     "counters": {"proof": 0},
 }
 
@@ -172,17 +354,21 @@ def format_rating(db):
     players = db.get("players", {})
     if not players:
         return "<b>ТрЕшХаУс</b>\nПока никого нет."
-    ordered = sorted(players.items(),
-                     key=lambda kv: (bool(kv[1].get("eliminated")), -float(kv[1].get("score", 0))))
+    ordered = sorted(
+        players.items(),
+        key=lambda kv: (bool(kv[1].get("eliminated")), -float(kv[1].get("score", 0)))
+    )
     lines = ["<b>РЕЙТИНГ ТРЭШ-ХАУСА</b>"]
     for i, (_, p) in enumerate(ordered, start=1):
         status = "тест пройден" if p.get("quiz_done") else "ждёт тест"
         elim = " ☠️ ВЫГНАН" if p.get("eliminated") else ""
-        lines.append(f"{i}. <b>{html.escape(p.get('name', 'Игрок'))}</b> — "
-                     f"{p.get('score', 0)} балл. ({level_name(p)}, {status}){elim}")
+        lines.append(
+            f"{i}. <b>{html.escape(p.get('name', 'Игрок'))}</b> — "
+            f"{p.get('score', 0)} балл. ({level_name(p)}, {status}){elim}"
+        )
     return "\n".join(lines)
 
-# ============ Еженедельное голосование на вылет ============
+# ============ ГОЛОСОВАНИЕ НА ВЫЛЕТ ============
 def start_vote_for_chat(db, chat_id):
     chat = db["chats"].setdefault(chat_id, {"roster_locked": True, "vote": None})
     alive = {u: p for u, p in db.get("players", {}).items() if not p.get("eliminated")}
@@ -190,8 +376,13 @@ def start_vote_for_chat(db, chat_id):
         return False, "Нужно минимум 2 живых игрока."
     now = int(time.time())
     chat["roster_locked"] = True
-    chat["vote"] = {"active": True, "started_at": now, "ends_at": now + WEEK_SECONDS,
-                    "topic": "Еженедельное голосование на вылет", "ballots": {}}
+    chat["vote"] = {
+        "active": True,
+        "started_at": now,
+        "ends_at": now + WEEK_SECONDS,
+        "topic": "Еженедельное голосование на вылет",
+        "ballots": {},
+    }
     return True, "Еженедельное голосование открыто на 7 дней!"
 
 def vote_kb(db, chat_id):
@@ -203,8 +394,10 @@ def vote_kb(db, chat_id):
             f"Голос за: {p.get('name', 'Игрок')}",
             callback_data=f"cast:{chat_id}:{uid}",
         ))
-    kb.add(types.InlineKeyboardButton("Итоги", callback_data=f"vresult:{chat_id}"),
-           types.InlineKeyboardButton("Закрыть раунд", callback_data=f"vclose:{chat_id}"))
+    kb.add(
+        types.InlineKeyboardButton("Итоги", callback_data=f"vresult:{chat_id}"),
+        types.InlineKeyboardButton("Закрыть раунд", callback_data=f"vclose:{chat_id}"),
+    )
     return kb
 
 def format_vote_results(db, chat_id):
@@ -215,9 +408,11 @@ def format_vote_results(db, chat_id):
     counts = {}
     for target in vote.get("ballots", {}).values():
         counts[target] = counts.get(target, 0) + 1
-    lines = [f"<b>{html.escape(vote.get('topic', 'Голосование'))}</b>",
-             f"Статус: {'идёт' if vote.get('active') else 'завершено'}",
-             f"Голосов: {len(vote.get('ballots', {}))}"]
+    lines = [
+        f"<b>{html.escape(vote.get('topic', 'Голосование'))}</b>",
+        f"Статус: {'идёт' if vote.get('active') else 'завершено'}",
+        f"Голосов: {len(vote.get('ballots', {}))}",
+    ]
     if not counts:
         lines.append("Пока никто не проголосовал.")
     else:
@@ -226,7 +421,7 @@ def format_vote_results(db, chat_id):
             lines.append(f"• {html.escape(name)}: {cnt}")
     return "\n".join(lines)
 
-# ============ HTTP health ============
+# ============ HEALTH SERVER ============
 def start_health_server():
     port = int(os.environ.get("PORT", "10000"))
     class H(BaseHTTPRequestHandler):
@@ -240,6 +435,18 @@ def start_health_server():
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
 bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML")
+
+# ============ БЕЗОПАСНАЯ ОТПРАВКА ФОТО ============
+def send_photo_safe(chat_id, image_url, caption="", reply_markup=None, seed="dark"):
+    try:
+        return bot.send_photo(chat_id, image_url, caption=caption, reply_markup=reply_markup)
+    except Exception as e:
+        print(f"[IMG FALLBACK] {e}")
+        try:
+            return bot.send_photo(chat_id, fallback_image(seed), caption=caption, reply_markup=reply_markup)
+        except Exception as e2:
+            print(f"[IMG FAIL] {e2}")
+            return bot.send_message(chat_id, caption or "Картинка не загрузилась", reply_markup=reply_markup)
 
 # ============ ТЕСТ ============
 def send_quiz_question(chat_id, uid, q_idx):
@@ -256,7 +463,7 @@ def send_quiz_question(chat_id, uid, q_idx):
         reply_markup=kb,
     )
 
-# ============ Ежедневная раздача + авто-выгон ============
+# ============ ФОНОВЫЙ ЦИКЛ ЗАДАНИЙ И ВЫГОНА ============
 def process_expired_votes(db):
     now = int(time.time())
     out = []
@@ -281,6 +488,7 @@ def process_expired_votes(db):
 def assign_daily_tasks_loop():
     while True:
         try:
+            # UTC+3 (МСК)
             now = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=3)
             today = now.date().isoformat()
             eliminations = []
@@ -297,27 +505,40 @@ def assign_daily_tasks_loop():
                             continue
                         task_text, seed = random.choice(TASKS)
                         image = task_image(seed)
-                        p["current_task"] = {"date": today, "task": task_text,
-                                             "image": image, "status": "pending", "proof_id": None}
+                        p["current_task"] = {
+                            "date": today,
+                            "task": task_text,
+                            "image": image,
+                            "status": "pending",
+                            "proof_id": None,
+                        }
                         p["last_task_date"] = today
                         to_send.append((uid, task_text, image))
                 save_db(db)
 
             for chat_id, victim_uid, name in eliminations:
                 try:
-                    bot.send_photo(chat_id, task_image(f"elim_{victim_uid}"),
-                                   caption=f"☠️ <b>Еженедельное выбывание</b>\n\nИгрок <b>{html.escape(name)}</b> покидает игру.")
+                    send_photo_safe(
+                        chat_id,
+                        task_image("elim_podezd"),
+                        caption=f"☠️ <b>Еженедельное выбывание</b>\n\nИгрок <b>{html.escape(name)}</b> покидает игру.",
+                        seed=f"elim_{victim_uid}",
+                    )
                 except Exception as e:
                     print(f"[ELIM] {e}")
 
             for uid, task_text, image in to_send:
                 try:
-                    bot.send_photo(
-                        chat_id=int(uid), photo=image,
-                        caption=(f"🎯 <b>Треш-задание на сегодня</b>\n\n"
-                                 f"{html.escape(task_text)}\n\n"
-                                 f"📸 Когда выполнишь — пришли фото/видео-пруф <b>в этот чат</b>.\n"
-                                 f"Пруф попадёт в беседу, все проголосуют 👍/👎."),
+                    send_photo_safe(
+                        int(uid),
+                        image,
+                        caption=(
+                            f"🎯 <b>Треш-задание на сегодня</b>\n\n"
+                            f"{html.escape(task_text)}\n\n"
+                            f"📸 Когда выполнишь — пришли фото/видео-пруф <b>в этот чат</b>.\n"
+                            f"Пруф попадёт в беседу, все проголосуют 👍/👎."
+                        ),
+                        seed=uid,
                     )
                 except Exception as e:
                     print(f"[TASK] {uid}: {e}")
@@ -325,7 +546,7 @@ def assign_daily_tasks_loop():
             print(f"[LOOP] {e}")
         time.sleep(300)
 
-# ============ Пруф ============
+# ============ ПРУФЫ ============
 def proof_target_chat(fallback_chat):
     if GROUP_CHAT_ID:
         return GROUP_CHAT_ID
@@ -360,8 +581,13 @@ def handle_media(message):
         db["counters"]["proof"] += 1
         proof_id = f"p{db['counters']['proof']}"
         db["proofs"][proof_id] = {
-            "uid": uid, "task": ct["task"], "date": ct["date"],
-            "status": "voting", "yes": 0, "no": 0, "voters": {},
+            "uid": uid,
+            "task": ct["task"],
+            "date": ct["date"],
+            "status": "voting",
+            "yes": 0,
+            "no": 0,
+            "voters": {},
             "group_chat_id": str(proof_target_chat(message.chat.id)),
             "group_message_id": None,
         }
@@ -375,8 +601,10 @@ def handle_media(message):
         types.InlineKeyboardButton("👍 Выполнено", callback_data=f"pv:1:{proof_id}"),
         types.InlineKeyboardButton("👎 Не верю", callback_data=f"pv:0:{proof_id}"),
     )
-    caption = (f"📣 <b>{html.escape(p.get('name', 'Игрок'))}</b> сдаёт задание:\n\n"
-               f"🎯 {html.escape(ct['task'])}\n\nГолосуем 👍 / 👎")
+    caption = (
+        f"📣 <b>{html.escape(p.get('name', 'Игрок'))}</b> сдаёт задание:\n\n"
+        f"🎯 {html.escape(ct['task'])}\n\nГолосуем 👍 / 👎"
+    )
     try:
         if ptype == "photo":
             sent = bot.send_photo(target_chat, file_id, caption=caption, reply_markup=kb)
@@ -392,12 +620,15 @@ def handle_media(message):
         print(f"[PROOF] {e}")
         bot.reply_to(message, f"⚠️ Не смог отправить в беседу: {e}")
 
-# ============ Имя ============
+# ============ ИМЯ ============
 def prompt_for_name(chat_id, user_id):
+    uid = str(user_id)
+    PENDING_ACTIONS.add(uid)
     msg = bot.send_message(chat_id, "Напиши в ответ своё имя:")
-    bot.register_next_step_handler(msg, save_player_name, str(user_id))
+    bot.register_next_step_handler(msg, save_player_name, uid)
 
 def save_player_name(message, uid):
+    PENDING_ACTIONS.discard(str(uid))
     if str(message.from_user.id) != uid:
         return
     name = (message.text or "").strip()[:40]
@@ -407,9 +638,15 @@ def save_player_name(message, uid):
     with DB_LOCK:
         db = load_db()
         player = db["players"].setdefault(uid, {
-            "name": name, "username": message.from_user.username or "",
-            "score": 0, "zero": False, "quiz_done": False, "quiz_score": 0,
-            "eliminated": False, "last_task_date": None, "current_task": None,
+            "name": name,
+            "username": message.from_user.username or "",
+            "score": 0,
+            "zero": False,
+            "quiz_done": False,
+            "quiz_score": 0,
+            "eliminated": False,
+            "last_task_date": None,
+            "current_task": None,
         })
         player["name"] = name
         player["username"] = message.from_user.username or ""
@@ -419,15 +656,21 @@ def save_player_name(message, uid):
 # ============ КОМАНДЫ ============
 @bot.message_handler(commands=["start", "game", "menu"])
 def cmd_start(message):
-    bot.send_photo(
-        message.chat.id, task_image("trashhouse"),
-        caption=("<b>Мини-игра ТрЕшХаУс</b>\n\n"
-                 "1. Впиши своё имя.\n"
-                 "2. Пройди тест новичка (25 вопросов, баллы за «да»).\n"
-                 "3. Каждый день в 09:00 приходит треш-задание с картинкой.\n"
-                 "4. Выполнил → шли фото/видео-пруф боту в личку → беседа голосует 👍/👎.\n"
-                 "5. Раз в неделю — голосование на вылет."),
+    send_photo_safe(
+        message.chat.id,
+        task_image("panelka_trash"),
+        caption=(
+            "<b>Мини-игра ТрЕшХаУс</b>\n\n"
+            "1. Впиши своё имя.\n"
+            "2. Пройди тест новичка (25 вопросов, баллы за «да»).\n"
+            "3. Каждый день в 09:00 приходит треш-задание с мрачной картинкой.\n"
+            "4. Выполнил → шли фото/видео-пруф боту в личку → беседа голосует 👍/👎.\n"
+            "5. Раз в неделю — голосование на вылет.\n\n"
+            "Рейтинг в беседе: <code>/rating</code>\n"
+            "Поболтать с матершинником: напиши <code>трешняк</code> и вопрос."
+        ),
         reply_markup=main_menu_kb(),
+        seed="start_trash",
     )
 
 @bot.message_handler(commands=["mytask"])
@@ -442,9 +685,12 @@ def cmd_mytask(message):
         ct = p["current_task"]
     status_map = {"pending": "⏳ ожидает", "voting": "🗳 на голосовании",
                   "done": "✅ засчитано", "failed": "❌ провалено"}
-    caption = (f"📅 <b>Задание на {ct['date']}</b>\n\n{html.escape(ct['task'])}\n\n"
-               f"Статус: {status_map.get(ct['status'], ct['status'])}")
-    bot.send_photo(message.chat.id, ct["image"], caption=caption)
+    caption = (
+        f"📅 <b>Задание на {ct['date']}</b>\n\n"
+        f"{html.escape(ct['task'])}\n\n"
+        f"Статус: {status_map.get(ct['status'], ct['status'])}"
+    )
+    send_photo_safe(message.chat.id, ct["image"], caption=caption, seed=uid)
 
 @bot.message_handler(commands=["alltasks"])
 def cmd_alltasks(message):
@@ -463,14 +709,80 @@ def cmd_alltasks(message):
         ct = p.get("current_task")
         if ct:
             s = {"pending": "⏳", "voting": "🗳", "done": "✅", "failed": "❌"}.get(ct["status"], ct["status"])
-            caption = (f"👤 <b>{name}</b>  ·  очки: <b>{score}</b>\n"
-                       f"📅 {ct['date']}\n🎯 {html.escape(ct['task'])}\nСтатус: {s}")
-            try:
-                bot.send_photo(message.chat.id, ct["image"], caption=caption)
-            except Exception:
-                bot.send_message(message.chat.id, caption)
+            caption = (
+                f"👤 <b>{name}</b>  ·  очки: <b>{score}</b>\n"
+                f"📅 {ct['date']}\n🎯 {html.escape(ct['task'])}\nСтатус: {s}"
+            )
+            send_photo_safe(message.chat.id, ct["image"], caption=caption, seed=uid)
         else:
             bot.send_message(message.chat.id, f"👤 <b>{name}</b> · очки: <b>{score}</b> · задания нет")
+
+@bot.message_handler(commands=["rating", "top", "рейтинг"])
+def cmd_rating(message):
+    with DB_LOCK:
+        db = load_db()
+        text = format_rating(db)
+    if len(text) <= 900:
+        send_photo_safe(message.chat.id, task_image("rating_panelka"), caption=text, seed="rating")
+    else:
+        send_photo_safe(message.chat.id, task_image("rating_panelka"), caption="<b>РЕЙТИНГ ТРЭШ-ХАУСА</b>", seed="rating")
+        bot.send_message(message.chat.id, text)
+
+# ============ ТРЕШНЯК-МАТЕРШИННИК ============
+@bot.message_handler(
+    func=lambda m: (
+        m.text
+        and "трешняк" in m.text.lower()
+        and str(m.from_user.id) not in PENDING_ACTIONS
+        and not any(
+            m.text.lower().startswith(cmd)
+            for cmd in ("/start", "/game", "/menu", "/quiz", "/mytask",
+                        "/alltasks", "/rating", "/top", "/рейтинг",
+                        "/backup", "/restore")
+        )
+    )
+)
+def treshnyak_handler(message):
+    reply = generate_treshnyak_reply(message.text)
+    bot.reply_to(message, html.escape(reply))
+
+# ============ БЭКАП / ВОССТАНОВЛЕНИЕ ============
+@bot.message_handler(commands=["backup"])
+def cmd_backup(message):
+    if not is_admin(message.from_user.id):
+        return
+    with DB_LOCK:
+        load_db()
+    with open(DB_FILE, "rb") as f:
+        bot.send_document(message.chat.id, f, caption="💾 Бэкап базы. Сохрани файл.")
+
+@bot.message_handler(commands=["restore"])
+def cmd_restore(message):
+    if not is_admin(message.from_user.id):
+        return
+    uid = str(message.from_user.id)
+    PENDING_ACTIONS.add(uid)
+    msg = bot.send_message(message.chat.id, "Пришли файл db.json (именно документом) для восстановления.")
+    bot.register_next_step_handler(msg, do_restore)
+
+def do_restore(message):
+    PENDING_ACTIONS.discard(str(message.from_user.id))
+    if not is_admin(message.from_user.id):
+        return
+    if not message.document:
+        bot.reply_to(message, "Нужно прислать файл db.json документом.")
+        return
+    try:
+        file_info = bot.get_file(message.document.file_id)
+        downloaded = bot.download_file(file_info.file_path)
+        data = json.loads(downloaded.decode("utf-8"))
+        for k, v in DEFAULT_DB.items():
+            data.setdefault(k, json.loads(json.dumps(v)))
+        with DB_LOCK:
+            save_db(data)
+        bot.reply_to(message, "✅ База восстановлена!")
+    except Exception as e:
+        bot.reply_to(message, f"Ошибка: {e}")
 
 # ============ CALLBACKS ============
 @bot.callback_query_handler(func=lambda call: True)
@@ -494,8 +806,12 @@ def on_callback(call):
             db["quiz_progress"][uid] = {"index": 0, "score": 0}
             save_db(db)
         bot.answer_callback_query(call.id)
-        bot.send_photo(call.message.chat.id, task_image("quiz"),
-                       caption="📋 <b>Тест новичка</b>\n\nОтвечай честно. За «Да» — баллы.")
+        send_photo_safe(
+            call.message.chat.id,
+            task_image("quiz_podezd"),
+            caption="📋 <b>Тест новичка</b>\n\nОтвечай честно. За «Да» — баллы.",
+            seed="quiz",
+        )
         send_quiz_question(call.message.chat.id, uid, 0)
         return
 
@@ -527,9 +843,14 @@ def on_callback(call):
                 total_pts = prog.pop("score")
                 db["quiz_progress"].pop(uid, None)
                 p = db["players"].setdefault(uid, {
-                    "name": call.from_user.first_name or "Игрок", "score": 0, "zero": False,
-                    "quiz_done": False, "quiz_score": 0, "eliminated": False,
-                    "last_task_date": None, "current_task": None,
+                    "name": call.from_user.first_name or "Игрок",
+                    "score": 0,
+                    "zero": False,
+                    "quiz_done": False,
+                    "quiz_score": 0,
+                    "eliminated": False,
+                    "last_task_date": None,
+                    "current_task": None,
                 })
                 p["quiz_done"] = True
                 p["quiz_score"] = total_pts
@@ -537,19 +858,30 @@ def on_callback(call):
                 save_db(db)
                 title, desc = get_title(total_pts)
                 bot.answer_callback_query(call.id, feedback)
-                bot.send_photo(call.message.chat.id, task_image(f"quiz_{total_pts}"),
-                               caption=(f"🏁 <b>Тест пройден!</b>\n\n"
-                                        f"Результат: <b>{total_pts}</b> баллов (макс {QUIZ_MAX})\n"
-                                        f"Титул: <b>{title}</b>\n\n{desc}\n\n"
-                                        f"🔥 Задания приходят каждый день в 09:00."),
-                               reply_markup=main_menu_kb())
+                send_photo_safe(
+                    call.message.chat.id,
+                    task_image(f"quiz_result_{total_pts}"),
+                    caption=(
+                        f"🏁 <b>Тест пройден!</b>\n\n"
+                        f"Результат: <b>{total_pts}</b> баллов (макс {QUIZ_MAX})\n"
+                        f"Титул: <b>{title}</b>\n\n{desc}\n\n"
+                        f"🔥 Задания приходят каждый день в 09:00."
+                    ),
+                    reply_markup=main_menu_kb(),
+                    seed=f"qres{total_pts}",
+                )
         return
 
     if data == "menu:rating":
+        bot.answer_callback_query(call.id)
         with DB_LOCK:
             db = load_db()
-        bot.answer_callback_query(call.id)
-        bot.send_message(call.message.chat.id, format_rating(db), reply_markup=main_menu_kb())
+            text = format_rating(db)
+        if len(text) <= 900:
+            send_photo_safe(call.message.chat.id, task_image("rating_panelka"), caption=text, seed="rating")
+        else:
+            send_photo_safe(call.message.chat.id, task_image("rating_panelka"), caption="<b>РЕЙТИНГ ТРЭШ-ХАУСА</b>", seed="rating")
+            bot.send_message(call.message.chat.id, text)
         return
 
     if data == "menu:mytask":
@@ -563,9 +895,12 @@ def on_callback(call):
             ct = p["current_task"]
         status_map = {"pending": "⏳ ожидает", "voting": "🗳 на голосовании",
                       "done": "✅ засчитано", "failed": "❌ провалено"}
-        caption = (f"📅 <b>Задание на {ct['date']}</b>\n\n{html.escape(ct['task'])}\n\n"
-                   f"Статус: {status_map.get(ct['status'], ct['status'])}")
-        bot.send_photo(call.message.chat.id, ct["image"], caption=caption)
+        caption = (
+            f"📅 <b>Задание на {ct['date']}</b>\n\n"
+            f"{html.escape(ct['task'])}\n\n"
+            f"Статус: {status_map.get(ct['status'], ct['status'])}"
+        )
+        send_photo_safe(call.message.chat.id, ct["image"], caption=caption, seed=uid)
         return
 
     if data == "menu:alltasks":
@@ -595,6 +930,8 @@ def on_callback(call):
     if data.startswith("pv:"):
         _, vote_s, proof_id = data.split(":")
         vote = int(vote_s)
+        passed = False
+        threshold = 1
         with DB_LOCK:
             db = load_db()
             proof = db["proofs"].get(proof_id)
@@ -617,7 +954,6 @@ def on_callback(call):
                 proof["no"] += 1
             threshold = vote_threshold(db)
             total = proof["yes"] + proof["no"]
-            passed = False
             if total >= threshold:
                 passed = proof["yes"] > proof["no"]
                 proof["status"] = "passed" if passed else "failed"
@@ -630,9 +966,11 @@ def on_callback(call):
         if passed:
             bot.answer_callback_query(call.id, "✅ Засчитано! +2 очка")
             try:
-                bot.send_message(proof["group_chat_id"],
-                                 f"<b>Итог голосования:</b> ✅ Выполнено\n"
-                                 f"👍 {proof['yes']}  |  👎 {proof['no']}  (порог {threshold})\n+2 очка")
+                bot.send_message(
+                    proof["group_chat_id"],
+                    f"<b>Итог голосования:</b> ✅ Выполнено\n"
+                    f"👍 {proof['yes']}  |  👎 {proof['no']}  (порог {threshold})\n+2 очка",
+                )
             except Exception as e:
                 print(f"[VOTE RESULT] {e}")
         else:
