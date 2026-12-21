@@ -319,7 +319,6 @@ PHILO_ENDINGS = [
 
 # ============ ХЕЛПЕРЫ ============
 def get_player_mention(p):
-    """Для беседы: @username, если есть, иначе имя. Кастомный тег не используем."""
     if not p:
         return "бродяга"
     u = (p.get("username") or "").strip()
@@ -379,7 +378,6 @@ def is_philo_trigger(low):
 def generate_philo_reply(text, name=""):
     low = _norm(text)
     name_suffix = f", {name}" if name else ""
-
     if any(t in low for t in PHILO_TRIGGERS_NAMES):
         if "камю" in low:
             cands = list(PHILO_KAMYU)
@@ -399,7 +397,6 @@ def generate_philo_reply(text, name=""):
         cands = (random.sample(PHILO_KAMYU, 2)
                  + random.sample(PHILO_NIETZSCHE, 2)
                  + random.sample(PHILO_EXISTENTIAL, 2))
-
     reply = pick_unique(cands)
     if name and random.random() < 0.4:
         reply = f"{name_suffix.strip(', ')}, {reply[0].lower() + reply[1:]}"
@@ -416,12 +413,9 @@ def generate_treshnyak_reply(text, addressed_name=""):
     q = _norm(query)
     name = addressed_name or ""
     name_suffix = f", {name}" if name else ""
-
     if is_philo_trigger(q):
         return generate_philo_reply(q, name)
-
     candidates = []
-
     greetings = ["привет", "здарова", "хай", "ку", "доброе утро", "добрый день", "добрый вечер", "здорово"]
     how_are = ["как дела", "как ты", "че как", "чё как", "как жизнь", "как настроение", "как сам", "как сама", "чё происходит", "что происходит"]
     fortune = ["как пройдет", "как пройдёт", "погадай", "гадание", "что меня ждет", "что меня ждёт", "прогноз на день", "как день", "что будет сегодня"]
@@ -632,16 +626,13 @@ def generate_treshnyak_reply(text, addressed_name=""):
 
     candidates = list(dict.fromkeys([c.strip() for c in candidates if c.strip()]))
     reply = pick_unique(candidates)
-
     if random.random() < 0.18:
         philo_addon = pick_unique(PHILO_BYRONIC + PHILO_DEATH)
         reply = f"{reply} {philo_addon}"
-
     if "трешняк" in low or any(w in q for w in insult):
         reply = maybe_swear(reply, 0.75)
     else:
         reply = maybe_swear(reply, 0.3)
-
     return reply
 
 # ============ ВОПРОСЫ "КТО САМЫЙ..." ============
@@ -700,7 +691,6 @@ def answer_who_is_question(text, db, asker_uid):
     if not candidates:
         candidates = players
     u, p = random.choice(candidates)
-    # Только @username (если есть), без кастомного тега
     name = get_player_mention(p)
     w = random.choice(TRASH_WORDS)
     if random.random() < 0.25:
@@ -721,16 +711,13 @@ def generate_morning_forecast(db):
         players = list(db.get("players", {}).values())
     if not players:
         return None
-
     lines = ["☀️ <b>Доброе утро, падлы!</b>", ""]
     for p in players[:20]:
         mention = html.escape(get_player_mention(p))
         phrase = html.escape(generate_short_forecast())
         lines.append(f"• {mention} — {phrase}")
-
     if len(players) > 20:
         lines.append(f"…и остальные тоже — {random.choice(TRASH_WORDS)}!")
-
     lines.append("")
     lines.append(f"Сегодня держимся вместе, а кто проебётся — тот {random.choice(TRASH_WORDS)}!")
     return "\n".join(lines)
@@ -739,7 +726,6 @@ def generate_periodic_trash_message(db):
     players = [p for p in db.get("players", {}).values() if not p.get("eliminated")]
     if not players:
         players = list(db.get("players", {}).values())
-
     if players:
         if random.random() < 0.45:
             picks = players[:10]
@@ -749,7 +735,6 @@ def generate_periodic_trash_message(db):
         addr = ", ".join(parts)
     else:
         addr = random.choice(["эй, падик", "народ в хате", "вы там чё притихли"])
-
     if random.random() < 0.3:
         topic = random.choice([
             "о бренности жизни", "о смысле", "о Камю", "о Ницше",
@@ -765,7 +750,6 @@ def generate_periodic_trash_message(db):
             "кто пойдёт за добавкой", "чё там с бабками у кого",
         ])
         reply = generate_treshnyak_reply("трешняк " + topic)
-
     if random.random() < 0.5:
         msg = f"{addr}, {reply}"
     else:
@@ -873,6 +857,19 @@ def start_vote_for_chat(db, chat_id):
     }
     return True, "Так, уебки, недельное голосование на вылет открыто на 7 дней! Выбирайте, кого выгоняем. А там, глядишь, и до абсурда доживём."
 
+def eliminate_vote_leader(db, vote):
+    ballots = vote.get("ballots", {})
+    if not ballots:
+        return None
+    counts = {}
+    for t in ballots.values():
+        counts[t] = counts.get(t, 0) + 1
+    victim = max(counts, key=counts.get)
+    if victim in db["players"] and not db["players"][victim].get("eliminated"):
+        db["players"][victim]["eliminated"] = True
+        return victim, get_player_name(db["players"][victim])
+    return None
+
 def vote_kb(db, chat_id):
     kb = types.InlineKeyboardMarkup(row_width=1)
     for uid, p in db.get("players", {}).items():
@@ -971,15 +968,10 @@ def process_expired_votes(db):
         if now < vote.get("ends_at", 0):
             continue
         vote["active"] = False
-        ballots = vote.get("ballots", {})
-        if ballots:
-            counts = {}
-            for t in ballots.values():
-                counts[t] = counts.get(t, 0) + 1
-            victim = max(counts, key=counts.get)
-            if victim in db["players"] and not db["players"][victim].get("eliminated"):
-                db["players"][victim]["eliminated"] = True
-                out.append((chat_id, victim, get_player_name(db["players"][victim])))
+        res = eliminate_vote_leader(db, vote)
+        if res:
+            victim_uid, victim_name = res
+            out.append((chat_id, victim_uid, victim_name))
     return out
 
 def finalize_proof(db, proof_id, force=False):
@@ -989,17 +981,14 @@ def finalize_proof(db, proof_id, force=False):
     now_ts = int(time.time())
     if not force and now_ts < proof.get("ends_at", 0):
         return None
-
     total = proof.get("yes", 0) + proof.get("no", 0)
     passed = total >= PROOF_MIN_VOTES and proof.get("yes", 0) > proof.get("no", 0)
     proof["status"] = "passed" if passed else "failed"
-
     p = db["players"].get(proof.get("uid"))
     if p and p.get("current_task") and p["current_task"].get("proof_id") == proof_id:
         p["current_task"]["status"] = "done" if passed else "failed"
     if passed and p:
         p["score"] = p.get("score", 0) + 2
-
     name = get_player_name(p)
     if passed:
         text = (
@@ -1024,11 +1013,9 @@ def assign_daily_tasks_loop():
             to_send = []
             forecast_text = None
             proof_results = []
-
             with DB_LOCK:
                 db = load_db()
                 eliminations = process_expired_votes(db)
-
                 now_ts = int(time.time())
                 for pid, proof in list(db.get("proofs", {}).items()):
                     if proof.get("status") != "voting":
@@ -1039,12 +1026,10 @@ def assign_daily_tasks_loop():
                         res_text = finalize_proof(db, pid, force=True)
                         if res_text:
                             proof_results.append((proof.get("group_chat_id"), res_text))
-
                 if GROUP_CHAT_ID and now.hour >= TASK_HOUR and db.get("last_forecast_date") != today:
                     forecast_text = generate_morning_forecast(db)
                     if forecast_text:
                         db["last_forecast_date"] = today
-
                 if now.hour >= TASK_HOUR:
                     for uid, p in db["players"].items():
                         if p.get("eliminated"):
@@ -1063,19 +1048,16 @@ def assign_daily_tasks_loop():
                         p["last_task_date"] = today
                         to_send.append((uid, task_text, image))
                 save_db(db)
-
             for chat_id, res_text in proof_results:
                 try:
                     bot.send_message(int(chat_id), res_text)
                 except Exception as e:
                     print(f"[PROOF RESULT] {e}")
-
             if forecast_text:
                 try:
                     bot.send_message(int(GROUP_CHAT_ID), forecast_text)
                 except Exception as e:
                     print(f"[FORECAST] {e}")
-
             for chat_id, victim_uid, name in eliminations:
                 try:
                     send_photo_safe(
@@ -1086,7 +1068,6 @@ def assign_daily_tasks_loop():
                     )
                 except Exception as e:
                     print(f"[ELIM] {e}")
-
             for uid, task_text, image in to_send:
                 try:
                     send_photo_safe(
@@ -1102,20 +1083,17 @@ def assign_daily_tasks_loop():
                     )
                 except Exception as e:
                     print(f"[TASK] {uid}: {e}")
-
             if to_send and GROUP_CHAT_ID:
                 try:
                     bot.send_message(int(GROUP_CHAT_ID), "уебки, доброе утро, вас ждет задание")
                 except Exception as e:
                     print(f"[MORNING GROUP] {e}")
-
         except Exception as e:
             print(f"[LOOP] {e}")
         time.sleep(300)
 
 # ============ АВТО-ТРЕШНЯК (ЧАЩЕ) ============
 def periodic_trash_loop():
-    # Первое сообщение через 2-4 минуты после запуска, потом каждые 3-8 минут
     time.sleep(random.randint(2 * 60, 4 * 60))
     while True:
         try:
@@ -1140,7 +1118,6 @@ def proof_target_chat(fallback_chat):
 @bot.message_handler(content_types=["photo", "video"])
 def handle_media(message):
     is_group = message.chat.type in ("group", "supergroup")
-
     if is_group:
         if message.photo:
             try:
@@ -1158,6 +1135,7 @@ def handle_media(message):
         return
 
     uid = str(message.from_user.id)
+    target_chat = proof_target_chat(message.chat.id)
     with DB_LOCK:
         db = load_db()
         p = db["players"].get(uid)
@@ -1168,14 +1146,12 @@ def handle_media(message):
         if ct.get("status") != "pending":
             bot.reply_to(message, f"Задание уже в статусе «{ct['status']}».")
             return
-
         if message.photo:
             file_id = message.photo[-1].file_id
             ptype = "photo"
         else:
             file_id = message.video.file_id
             ptype = "video"
-
         db["counters"]["proof"] += 1
         proof_id = f"p{db['counters']['proof']}"
         now_ts = int(time.time())
@@ -1187,24 +1163,25 @@ def handle_media(message):
             "yes": 0,
             "no": 0,
             "voters": {},
-            "group_chat_id": str(proof_target_chat(message.chat.id)),
+            "group_chat_id": str(target_chat),
             "group_message_id": None,
             "created_at": now_ts,
             "ends_at": now_ts + PROOF_VOTE_SECONDS,
         }
         ct["status"] = "voting"
         ct["proof_id"] = proof_id
+        mention = get_player_mention(p)
+        task_text = ct["task"]
         save_db(db)
 
-    target_chat = proof_target_chat(message.chat.id)
     kb = types.InlineKeyboardMarkup(row_width=2)
     kb.add(
         types.InlineKeyboardButton("👍 Выполнено", callback_data=f"pv:1:{proof_id}"),
         types.InlineKeyboardButton("👎 Не верю", callback_data=f"pv:0:{proof_id}"),
     )
     caption = (
-        f"📣 <b>{html.escape(get_player_mention(p))}</b> сдаёт задание:\n\n"
-        f"🎯 {html.escape(ct['task'])}\n\n"
+        f"📣 <b>{html.escape(mention)}</b> сдаёт задание:\n\n"
+        f"🎯 {html.escape(task_text)}\n\n"
         f"Голосуем 👍 / 👎. Минимум {PROOF_MIN_VOTES} участников, итоги через сутки перед новым заданием."
     )
     try:
@@ -1230,35 +1207,37 @@ def prompt_for_name(chat_id, user_id):
     bot.register_next_step_handler(msg, save_player_name, uid)
 
 def save_player_name(message, uid):
-    PENDING_ACTIONS.discard(str(uid))
-    if str(message.from_user.id) != uid:
-        return
-    name = (message.text or "").strip()[:40]
-    if not name or name.startswith("/"):
-        bot.reply_to(message, "Имя не должно быть пустым.", reply_markup=main_menu_kb())
-        return
-    with DB_LOCK:
-        db = load_db()
-        player = db["players"].setdefault(uid, {
-            "name": name,
-            "tag": "",
-            "username": message.from_user.username or "",
-            "score": 0,
-            "zero": False,
-            "quiz_done": False,
-            "quiz_score": 0,
-            "eliminated": False,
-            "last_task_date": None,
-            "current_task": None,
-        })
-        player["name"] = name
-        player["username"] = message.from_user.username or ""
-        save_db(db)
-    bot.reply_to(
-        message,
-        f"Записал тебя как <b>{html.escape(name)}</b>.",
-        reply_markup=main_menu_kb(),
-    )
+    try:
+        if str(message.from_user.id) != uid:
+            return
+        name = (message.text or "").strip()[:40]
+        if not name or name.startswith("/"):
+            bot.reply_to(message, "Имя не должно быть пустым.", reply_markup=main_menu_kb())
+            return
+        with DB_LOCK:
+            db = load_db()
+            player = db["players"].setdefault(uid, {
+                "name": name,
+                "tag": "",
+                "username": message.from_user.username or "",
+                "score": 0,
+                "zero": False,
+                "quiz_done": False,
+                "quiz_score": 0,
+                "eliminated": False,
+                "last_task_date": None,
+                "current_task": None,
+            })
+            player["name"] = name
+            player["username"] = message.from_user.username or ""
+            save_db(db)
+        bot.reply_to(
+            message,
+            f"Записал тебя как <b>{html.escape(name)}</b>.",
+            reply_markup=main_menu_kb(),
+        )
+    finally:
+        PENDING_ACTIONS.discard(str(uid))
 
 # ============ КОМАНДЫ ============
 @bot.message_handler(commands=["start", "game", "menu"])
@@ -1335,7 +1314,6 @@ def cmd_rating(message):
         send_photo_safe(message.chat.id, task_image("rating_panelka"), caption="<b>РЕЙТИНГ ТРЭШ-ХАУСА</b>", seed="rating")
         bot.send_message(message.chat.id, text)
 
-# ============ ТЕГИ (оставлено для совместимости, в упоминаниях не используется) ============
 @bot.message_handler(commands=["settag"])
 def cmd_settag(message):
     if not is_admin(message.from_user.id):
@@ -1381,13 +1359,12 @@ def cmd_restore(message):
     bot.register_next_step_handler(msg, do_restore)
 
 def do_restore(message):
-    PENDING_ACTIONS.discard(str(message.from_user.id))
-    if not is_admin(message.from_user.id):
-        return
-    if not message.document:
-        bot.reply_to(message, "Нужно прислать файл db.json документом.")
-        return
     try:
+        if not is_admin(message.from_user.id):
+            return
+        if not message.document:
+            bot.reply_to(message, "Нужно прислать файл db.json документом.")
+            return
         file_info = bot.get_file(message.document.file_id)
         downloaded = bot.download_file(file_info.file_path)
         data = json.loads(downloaded.decode("utf-8"))
@@ -1398,6 +1375,8 @@ def do_restore(message):
         bot.reply_to(message, "✅ База восстановлена!")
     except Exception as e:
         bot.reply_to(message, f"Ошибка: {e}")
+    finally:
+        PENDING_ACTIONS.discard(str(message.from_user.id))
 
 # ============ МЕМЫ С ГЕНЕРАЦИЕЙ ИЗ ВЛОЖЕНИЙ ============
 def _load_font(size):
@@ -1455,7 +1434,6 @@ def make_meme_image(file_bytes, caption_text):
             draw.text((x, y), line, font=font, fill=(255, 255, 255))
             y += line_h
         out = io.BytesIO()
-        out.seek(0)
         im.save(out, format="JPEG", quality=88)
         out.seek(0)
         return out
@@ -1489,7 +1467,6 @@ def send_meme(message, custom_caption=""):
     with DB_LOCK:
         db = load_db()
         pool = list(db.get("recent_media", {}).get(cid, []))
-
     caption_variants = [
         "Когда думал, что всё под контролем",
         "Я в понедельник утром",
@@ -1501,10 +1478,7 @@ def send_meme(message, custom_caption=""):
         "Я после трёх часов сна",
         "Когда попросил «по-быстрому»",
     ]
-
     caption = custom_caption.strip() if custom_caption else pick_unique(caption_variants)
-
-    # 1) Пытаемся сделать мем из последнего фото беседы
     if pool:
         file_id = random.choice(pool[-30:])
         raw = _download_telegram_file(file_id)
@@ -1516,14 +1490,11 @@ def send_meme(message, custom_caption=""):
                     return
                 except Exception as e:
                     print(f"[MEME SEND] {e}")
-        # Фолбэк: просто переслать фото с подписью
         try:
             bot.send_photo(message.chat.id, file_id, caption=html.escape(caption))
             return
         except Exception as e:
             print(f"[MEME CACHE] {e}")
-
-    # 2) Если в беседе нет фото — берём мем из сети и тоже рисуем текст
     url = meme_image_url(message.id)
     raw = _download_url(url)
     if raw and PIL_AVAILABLE:
@@ -1550,11 +1521,9 @@ def chat_text_handler(message):
     uid = str(message.from_user.id)
     if uid in PENDING_ACTIONS:
         return
-
     low = text.lower().strip()
     is_group = message.chat.type in ("group", "supergroup")
 
-    # 1) Рейтинг
     if is_group and (
         low in ("рейтинг", "топ", "rating", "рейтинг.", "топ!")
         or (len(low) <= 30 and ("рейтинг" in low or low.startswith("/rating") or low.startswith("/рейтинг")))
@@ -1569,8 +1538,7 @@ def chat_text_handler(message):
             bot.send_message(message.chat.id, rtext)
         return
 
-    # 2) Мем
-    m = re.match(r"^(?:/mem|/meme|мем|мемасик|мемчик)(?:\s+(.*))?$", low, flags=re.DOTALL)
+    m = re.match(r"^(?:/mem|/meme|мем|мемасик|мемчик)(?:\s+(.*))?$", text.strip(), flags=re.DOTALL | re.IGNORECASE)
     if m and (is_group or message.chat.type == "private"):
         custom = (m.group(1) or "").strip()
         send_meme(message, custom_caption=custom)
@@ -1588,7 +1556,6 @@ def chat_text_handler(message):
     )
     mention_me = bool(BOT_USERNAME and ("@" + BOT_USERNAME) in low)
 
-    # 3) «Кто самый…»
     if is_group and is_who_is_question(low):
         with DB_LOCK:
             db = load_db()
@@ -1597,17 +1564,15 @@ def chat_text_handler(message):
             bot.reply_to(message, html.escape(reply))
             return
 
-    # 4) Философия
     if is_group and is_philo_trigger(low):
         with DB_LOCK:
             db = load_db()
-        p = db["players"].get(uid)
+            p = db["players"].get(uid)
         addr_name = get_player_mention(p) if p else (message.from_user.first_name or "бродяга")
         reply = generate_philo_reply(text, name=addr_name)
         bot.reply_to(message, html.escape(reply))
         return
 
-    # 5) Триггеры трешняка — теперь чаще рандомно
     trigger = False
     if "трешняк" in low:
         trigger = True
@@ -1628,18 +1593,16 @@ def chat_text_handler(message):
                 trigger = True
             elif random.random() < 0.25:
                 trigger = True
-
     if not trigger:
         return
 
     if is_group:
         with DB_LOCK:
             db = load_db()
-        p = db["players"].get(uid)
+            p = db["players"].get(uid)
         addr_name = get_player_mention(p) if p else (message.from_user.first_name or "бродяга")
     else:
         addr_name = message.from_user.first_name or "бродяга"
-
     reply = generate_treshnyak_reply(text, addressed_name=addr_name)
     bot.reply_to(message, html.escape(reply))
 
@@ -1883,14 +1846,7 @@ def on_callback(call):
             vote = (db["chats"].get(v_chat_id) or {}).get("vote")
             if vote:
                 vote["active"] = False
-                ballots = vote.get("ballots", {})
-                if ballots:
-                    counts = {}
-                    for t in ballots.values():
-                        counts[t] = counts.get(t, 0) + 1
-                    victim = max(counts, key=counts.get)
-                    if victim in db["players"] and not db["players"][victim].get("eliminated"):
-                        db["players"][victim]["eliminated"] = True
+                eliminate_vote_leader(db, vote)
                 save_db(db)
             text = format_vote_results(db, v_chat_id)
         bot.answer_callback_query(call.id, "Раунд закрыт")
