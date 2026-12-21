@@ -1,16 +1,24 @@
 import datetime
 import html
+import io
 import json
 import os
 import random
 import re
 import threading
 import time
+import urllib.request
 import zlib
 from collections import deque
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import telebot
 from telebot import types
+
+try:
+    from PIL import Image, ImageDraw, ImageFont
+    PIL_AVAILABLE = True
+except Exception:
+    PIL_AVAILABLE = False
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 if not BOT_TOKEN:
@@ -30,7 +38,7 @@ PENDING_ACTIONS = set()
 BOT_ID = None
 BOT_USERNAME = None
 
-_RECENT_REPLIES = deque(maxlen=40)
+_RECENT_REPLIES = deque(maxlen=60)
 _REPLY_LOCK = threading.Lock()
 
 # ============ ТЕСТ НОВИЧКА (25 вопросов) ============
@@ -232,7 +240,7 @@ ADVICE_GENERAL = [
     "Лучше один раз сказать прямо, чем десять раз намёками. Меньше каши — больше ясности.",
 ]
 
-# ============ ФИЛОСОФИЯ (Камю, Ницше, экзистенциализм) ============
+# ============ ФИЛОСОФИЯ ============
 PHILO_KAMYU = [
     "Камю, сука, говорил, что жизнь абсурдна, и знаешь что? Он был прав, блять. Мы все катим свой камень в гору, а он обратно катится — и так до самого конца, мразота.",
     "Помнишь Сизифа? Вот и я о том же, блять: каждый день одно и то же, а смысл — не в результате, сука, а в самом акте качения камня. Абсурд — это когда продолжаешь, зная, что всё равно наебнётся.",
@@ -271,7 +279,7 @@ PHILO_EXISTENTIAL = [
 PHILO_DEATH = [
     "Все там будем, блять. Но это не повод, сука, лежать на диване и ждать. Пока жив — живи, мразота.",
     "Смерть — это не враг, а, блять, напоминание. Она не отменяет жизнь, сука, она её заостряет.",
-    "Мemento mori, блять. Помни о смерти, сука, но не ради страха — ради того, чтобы не просирать время.",
+    "Memento mori, блять. Помни о смерти, сука, но не ради страха — ради того, чтобы не просирать время.",
     "Человек — это, блять, «существо, идущее к смерти», как говорил Хайдеггер. И это, сука, не мрачно, а честно.",
     "Мы все, сука, гости в этом мире. И, блять, никто отсюда живым не выходил. Так что не заигрывайся в вечность, мразота.",
     "Бренность — это не про то, что всё кончится, а про то, что всё, что есть сейчас, — уже, блять, уникально. И не повторится, сука.",
@@ -310,10 +318,19 @@ PHILO_ENDINGS = [
 ]
 
 # ============ ХЕЛПЕРЫ ============
-def get_player_tag(p):
+def get_player_mention(p):
+    """Для беседы: @username, если есть, иначе имя. Кастомный тег не используем."""
     if not p:
         return "бродяга"
-    return p.get("tag") or p.get("name") or "бродяга"
+    u = (p.get("username") or "").strip()
+    if u:
+        return f"@{u}"
+    return p.get("name") or "бродяга"
+
+def get_player_name(p):
+    if not p:
+        return "бродяга"
+    return p.get("name") or "бродяга"
 
 def pick_unique(candidates):
     if not candidates:
@@ -400,7 +417,6 @@ def generate_treshnyak_reply(text, addressed_name=""):
     name = addressed_name or ""
     name_suffix = f", {name}" if name else ""
 
-    # Философия — приоритетно
     if is_philo_trigger(q):
         return generate_philo_reply(q, name)
 
@@ -617,8 +633,7 @@ def generate_treshnyak_reply(text, addressed_name=""):
     candidates = list(dict.fromkeys([c.strip() for c in candidates if c.strip()]))
     reply = pick_unique(candidates)
 
-    # Иногда добавляем философию в обычные ответы
-    if random.random() < 0.15:
+    if random.random() < 0.18:
         philo_addon = pick_unique(PHILO_BYRONIC + PHILO_DEATH)
         reply = f"{reply} {philo_addon}"
 
@@ -685,7 +700,8 @@ def answer_who_is_question(text, db, asker_uid):
     if not candidates:
         candidates = players
     u, p = random.choice(candidates)
-    name = get_player_tag(p)
+    # Только @username (если есть), без кастомного тега
+    name = get_player_mention(p)
     w = random.choice(TRASH_WORDS)
     if random.random() < 0.25:
         w2 = random.choice(TRASH_WORDS)
@@ -708,7 +724,7 @@ def generate_morning_forecast(db):
 
     lines = ["☀️ <b>Доброе утро, падлы!</b>", ""]
     for p in players[:20]:
-        mention = html.escape(get_player_tag(p))
+        mention = html.escape(get_player_mention(p))
         phrase = html.escape(generate_short_forecast())
         lines.append(f"• {mention} — {phrase}")
 
@@ -725,17 +741,16 @@ def generate_periodic_trash_message(db):
         players = list(db.get("players", {}).values())
 
     if players:
-        if random.random() < 0.35:
+        if random.random() < 0.45:
             picks = players[:10]
         else:
             picks = random.sample(players, min(2, len(players)))
-        parts = [get_player_tag(p) for p in picks]
+        parts = [get_player_mention(p) for p in picks]
         addr = ", ".join(parts)
     else:
         addr = random.choice(["эй, падик", "народ в хате", "вы там чё притихли"])
 
-    # Иногда периодика философская
-    if random.random() < 0.25:
+    if random.random() < 0.3:
         topic = random.choice([
             "о бренности жизни", "о смысле", "о Камю", "о Ницше",
             "о пустоте", "об абсурде", "о бытии", "о смерти",
@@ -832,8 +847,11 @@ def format_rating(db):
     for i, (_, p) in enumerate(ordered, start=1):
         status = "тест пройден" if p.get("quiz_done") else "ждёт тест"
         elim = " ☠️ ВЫГНАН" if p.get("eliminated") else ""
+        name = html.escape(get_player_name(p))
+        u = (p.get("username") or "").strip()
+        uname = f" (@{html.escape(u)})" if u else ""
         lines.append(
-            f"{i}. <b>{html.escape(get_player_tag(p))}</b> — "
+            f"{i}. <b>{name}</b>{uname} — "
             f"{p.get('score', 0)} балл. ({level_name(p)}, {status}){elim}"
         )
     return "\n".join(lines)
@@ -861,7 +879,7 @@ def vote_kb(db, chat_id):
         if p.get("eliminated"):
             continue
         kb.add(types.InlineKeyboardButton(
-            f"Голос за: {get_player_tag(p)}",
+            f"Голос за: {get_player_name(p)}",
             callback_data=f"cast:{chat_id}:{uid}",
         ))
     kb.add(
@@ -887,7 +905,7 @@ def format_vote_results(db, chat_id):
         lines.append("Пока никто не проголосовал.")
     else:
         for uid, cnt in sorted(counts.items(), key=lambda kv: -kv[1]):
-            name = get_player_tag(players.get(uid))
+            name = get_player_name(players.get(uid))
             lines.append(f"• {html.escape(name)}: {cnt}")
     return "\n".join(lines)
 
@@ -961,7 +979,7 @@ def process_expired_votes(db):
             victim = max(counts, key=counts.get)
             if victim in db["players"] and not db["players"][victim].get("eliminated"):
                 db["players"][victim]["eliminated"] = True
-                out.append((chat_id, victim, get_player_tag(db["players"][victim])))
+                out.append((chat_id, victim, get_player_name(db["players"][victim])))
     return out
 
 def finalize_proof(db, proof_id, force=False):
@@ -982,16 +1000,16 @@ def finalize_proof(db, proof_id, force=False):
     if passed and p:
         p["score"] = p.get("score", 0) + 2
 
-    tag = get_player_tag(p)
+    name = get_player_name(p)
     if passed:
         text = (
-            f"Так, подсчёт по заданию <b>{html.escape(tag)}</b>:\n"
+            f"Так, подсчёт по заданию <b>{html.escape(name)}</b>:\n"
             f"👍 {proof.get('yes', 0)}  |  👎 {proof.get('no', 0)}  (всего {total}, нужно минимум {PROOF_MIN_VOTES})\n"
             f"✅ Засчитано, +2 очка. Неплохо, братан. Камю бы, блять, оценил этот акт бунта."
         )
     else:
         text = (
-            f"Подсчёт по заданию <b>{html.escape(tag)}</b>:\n"
+            f"Подсчёт по заданию <b>{html.escape(name)}</b>:\n"
             f"👍 {proof.get('yes', 0)}  |  👎 {proof.get('no', 0)}  (всего {total}, нужно минимум {PROOF_MIN_VOTES})\n"
             f"❌ Не засчитано, 0 очков. Бывает. Бренность бытия, сука, штука жестокая."
         )
@@ -1095,9 +1113,10 @@ def assign_daily_tasks_loop():
             print(f"[LOOP] {e}")
         time.sleep(300)
 
-# ============ АВТО-ТРЕШНЯК ============
+# ============ АВТО-ТРЕШНЯК (ЧАЩЕ) ============
 def periodic_trash_loop():
-    time.sleep(random.randint(10 * 60, 20 * 60))
+    # Первое сообщение через 2-4 минуты после запуска, потом каждые 3-8 минут
+    time.sleep(random.randint(2 * 60, 4 * 60))
     while True:
         try:
             if GROUP_CHAT_ID:
@@ -1108,7 +1127,7 @@ def periodic_trash_loop():
                     bot.send_message(int(GROUP_CHAT_ID), msg)
         except Exception as e:
             print(f"[PERIODIC TRASH] {e}")
-        time.sleep(random.randint(15 * 60, 35 * 60))
+        time.sleep(random.randint(3 * 60, 8 * 60))
 
 # ============ МЕДИА ============
 def proof_target_chat(fallback_chat):
@@ -1131,8 +1150,8 @@ def handle_media(message):
                     db = load_db()
                     lst = db["recent_media"].setdefault(cid, [])
                     lst.append(fid)
-                    if len(lst) > 60:
-                        del lst[:-60]
+                    if len(lst) > 80:
+                        del lst[:-80]
                     save_db(db)
             except Exception as e:
                 print(f"[CACHE MEDIA] {e}")
@@ -1184,7 +1203,7 @@ def handle_media(message):
         types.InlineKeyboardButton("👎 Не верю", callback_data=f"pv:0:{proof_id}"),
     )
     caption = (
-        f"📣 <b>{html.escape(get_player_tag(p))}</b> сдаёт задание:\n\n"
+        f"📣 <b>{html.escape(get_player_mention(p))}</b> сдаёт задание:\n\n"
         f"🎯 {html.escape(ct['task'])}\n\n"
         f"Голосуем 👍 / 👎. Минимум {PROOF_MIN_VOTES} участников, итоги через сутки перед новым заданием."
     )
@@ -1207,7 +1226,7 @@ def handle_media(message):
 def prompt_for_name(chat_id, user_id):
     uid = str(user_id)
     PENDING_ACTIONS.add(uid)
-    msg = bot.send_message(chat_id, "Напиши в ответ своё имя (или тег, который дал админ):")
+    msg = bot.send_message(chat_id, "Напиши в ответ своё имя:")
     bot.register_next_step_handler(msg, save_player_name, uid)
 
 def save_player_name(message, uid):
@@ -1237,7 +1256,7 @@ def save_player_name(message, uid):
         save_db(db)
     bot.reply_to(
         message,
-        f"Записал тебя как <b>{html.escape(player.get('tag') or name)}</b>.",
+        f"Записал тебя как <b>{html.escape(name)}</b>.",
         reply_markup=main_menu_kb(),
     )
 
@@ -1254,8 +1273,8 @@ def cmd_start(message):
             "3. Каждый день в 09:00 приходит треш-задание с мрачной картинкой.\n"
             "4. Выполнил → шли фото/видео-пруф боту в личку → беседа голосует 👍/👎.\n"
             "5. Раз в неделю — голосование на вылет.\n\n"
-            "В беседе: напиши «рейтинг» — покажу рейтинг, «мем» — кину мем.\n"
-            "Спроси про смысл жизни, Камю или Ницше — будет философия с матом."
+            "В беседе: «рейтинг» — рейтинг, «мем» — мем из фото беседы.\n"
+            "Философия с матом: спроси про смысл жизни, Камю или Ницше."
         ),
         reply_markup=main_menu_kb(),
         seed="start_trash",
@@ -1292,7 +1311,7 @@ def cmd_alltasks(message):
     for uid, p in ordered:
         if p.get("eliminated"):
             continue
-        name = html.escape(get_player_tag(p))
+        name = html.escape(get_player_mention(p))
         score = p.get("score", 0)
         ct = p.get("current_task")
         if ct:
@@ -1316,7 +1335,7 @@ def cmd_rating(message):
         send_photo_safe(message.chat.id, task_image("rating_panelka"), caption="<b>РЕЙТИНГ ТРЭШ-ХАУСА</b>", seed="rating")
         bot.send_message(message.chat.id, text)
 
-# ============ ТЕГИ ============
+# ============ ТЕГИ (оставлено для совместимости, в упоминаниях не используется) ============
 @bot.message_handler(commands=["settag"])
 def cmd_settag(message):
     if not is_admin(message.from_user.id):
@@ -1340,31 +1359,7 @@ def cmd_settag(message):
             return
         found["tag"] = new_tag
         save_db(db)
-    bot.reply_to(message, f"✅ Тег установлен: <b>{html.escape(new_tag)}</b>.")
-
-@bot.message_handler(commands=["settags"])
-def cmd_settags(message):
-    if not is_admin(message.from_user.id):
-        return
-    raw = (message.text or "").split(maxsplit=1)
-    if len(raw) < 2:
-        bot.reply_to(message, "Использование: /settags Имя1=Тег1; Имя2=Тег2")
-        return
-    pairs = [x.strip() for x in raw[1].split(";") if "=" in x]
-    updated = 0
-    with DB_LOCK:
-        db = load_db()
-        for pair in pairs:
-            ident, tag = [s.strip() for s in pair.split("=", 1)]
-            tag = tag[:30]
-            for uid, p in db["players"].items():
-                if (uid == ident or p.get("username") == ident
-                        or p.get("name") == ident):
-                    p["tag"] = tag
-                    updated += 1
-                    break
-        save_db(db)
-    bot.reply_to(message, f"✅ Обновлено тегов: {updated}")
+    bot.reply_to(message, f"✅ Тег сохранён (но в беседе бот теперь отмечает через @username): <b>{html.escape(new_tag)}</b>.")
 
 # ============ БЭКАП ============
 @bot.message_handler(commands=["backup"])
@@ -1404,7 +1399,87 @@ def do_restore(message):
     except Exception as e:
         bot.reply_to(message, f"Ошибка: {e}")
 
-# ============ МЕМЫ ============
+# ============ МЕМЫ С ГЕНЕРАЦИЕЙ ИЗ ВЛОЖЕНИЙ ============
+def _load_font(size):
+    paths = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ]
+    for p in paths:
+        if os.path.exists(p):
+            try:
+                return ImageFont.truetype(p, size)
+            except Exception:
+                pass
+    return ImageFont.load_default()
+
+def _wrap_text(draw, text, font, max_width):
+    words = text.split()
+    lines = []
+    cur = ""
+    for w in words:
+        test = (cur + " " + w).strip()
+        bbox = draw.textbbox((0, 0), test, font=font)
+        if bbox[2] - bbox[0] <= max_width or not cur:
+            cur = test
+        else:
+            lines.append(cur)
+            cur = w
+    if cur:
+        lines.append(cur)
+    return lines
+
+def make_meme_image(file_bytes, caption_text):
+    if not PIL_AVAILABLE:
+        return None
+    try:
+        im = Image.open(io.BytesIO(file_bytes)).convert("RGB")
+        max_w = 1080
+        if im.width > max_w:
+            ratio = max_w / im.width
+            im = im.resize((max_w, int(im.height * ratio)))
+        draw = ImageDraw.Draw(im)
+        font_size = max(28, im.width // 14)
+        font = _load_font(font_size)
+        max_text_w = im.width - 40
+        lines = _wrap_text(draw, caption_text.upper(), font, max_text_w)
+        line_h = font_size + 8
+        total_h = len(lines) * line_h + 30
+        draw.rectangle([0, im.height - total_h, im.width, im.height], fill=(0, 0, 0))
+        y = im.height - total_h + 15
+        for line in lines:
+            bbox = draw.textbbox((0, 0), line, font=font)
+            w = bbox[2] - bbox[0]
+            x = (im.width - w) // 2
+            draw.text((x, y), line, font=font, fill=(255, 255, 255))
+            y += line_h
+        out = io.BytesIO()
+        out.seek(0)
+        im.save(out, format="JPEG", quality=88)
+        out.seek(0)
+        return out
+    except Exception as e:
+        print(f"[MEME PIL] {e}")
+        return None
+
+def _download_telegram_file(file_id):
+    try:
+        fi = bot.get_file(file_id)
+        return bot.download_file(fi.file_path)
+    except Exception as e:
+        print(f"[DL FILE] {e}")
+        return None
+
+def _download_url(url):
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.read()
+    except Exception as e:
+        print(f"[DL URL] {e}")
+        return None
+
 @bot.message_handler(commands=["mem", "meme", "мем"])
 def cmd_mem(message):
     send_meme(message)
@@ -1413,39 +1488,56 @@ def send_meme(message, custom_caption=""):
     cid = str(message.chat.id)
     with DB_LOCK:
         db = load_db()
-        pool = db.get("recent_media", {}).get(cid, [])
+        pool = list(db.get("recent_media", {}).get(cid, []))
 
     caption_variants = [
-        "Когда думал, что всё под контролем.",
-        "Я в понедельник утром:",
-        "Тот момент, когда сказал «ещё пять минут»:",
-        "Когда друг сказал, что всё будет норм:",
-        "Моё лицо, когда увидел задание дня:",
-        "Когда понял, что забыл выключить утюг:",
-        "Вид из падики, если честно:",
-        "Когда все делают вид, что всё стабильно:",
-        "Я после трёх часов сна:",
-        "Когда попросил «по-быстрому»:",
+        "Когда думал, что всё под контролем",
+        "Я в понедельник утром",
+        "Тот момент, когда сказал «ещё пять минут»",
+        "Когда друг сказал, что всё будет норм",
+        "Моё лицо, когда увидел задание дня",
+        "Когда понял, что забыл выключить утюг",
+        "Когда все делают вид, что всё стабильно",
+        "Я после трёх часов сна",
+        "Когда попросил «по-быстрому»",
     ]
 
-    if custom_caption:
-        caption = custom_caption
-    else:
-        caption = pick_unique(caption_variants)
+    caption = custom_caption.strip() if custom_caption else pick_unique(caption_variants)
 
-    if pool and random.random() < 0.75:
-        file_id = random.choice(pool)
+    # 1) Пытаемся сделать мем из последнего фото беседы
+    if pool:
+        file_id = random.choice(pool[-30:])
+        raw = _download_telegram_file(file_id)
+        if raw and PIL_AVAILABLE:
+            img_io = make_meme_image(raw, caption)
+            if img_io:
+                try:
+                    bot.send_photo(message.chat.id, img_io, caption=html.escape(caption))
+                    return
+                except Exception as e:
+                    print(f"[MEME SEND] {e}")
+        # Фолбэк: просто переслать фото с подписью
         try:
-            bot.send_photo(message.chat.id, file_id, caption=caption)
+            bot.send_photo(message.chat.id, file_id, caption=html.escape(caption))
             return
         except Exception as e:
             print(f"[MEME CACHE] {e}")
 
+    # 2) Если в беседе нет фото — берём мем из сети и тоже рисуем текст
     url = meme_image_url(message.id)
+    raw = _download_url(url)
+    if raw and PIL_AVAILABLE:
+        img_io = make_meme_image(raw, caption)
+        if img_io:
+            try:
+                bot.send_photo(message.chat.id, img_io, caption=html.escape(caption))
+                return
+            except Exception as e:
+                print(f"[MEME NET SEND] {e}")
     try:
-        bot.send_photo(message.chat.id, url, caption=caption)
+        bot.send_photo(message.chat.id, url, caption=html.escape(caption))
     except Exception:
-        bot.send_message(message.chat.id, caption)
+        bot.send_message(message.chat.id, html.escape(caption))
 
 # ============ РЕЙТИНГ, МЕМ, ТРЕШНЯК, ФИЛОСОФИЯ В ЧАТЕ ============
 @bot.message_handler(content_types=["text"])
@@ -1505,17 +1597,17 @@ def chat_text_handler(message):
             bot.reply_to(message, html.escape(reply))
             return
 
-    # 4) Философия — приоритетный триггер в беседе
+    # 4) Философия
     if is_group and is_philo_trigger(low):
         with DB_LOCK:
             db = load_db()
         p = db["players"].get(uid)
-        addr_name = get_player_tag(p) if p else (message.from_user.first_name or "бродяга")
+        addr_name = get_player_mention(p) if p else (message.from_user.first_name or "бродяга")
         reply = generate_philo_reply(text, name=addr_name)
         bot.reply_to(message, html.escape(reply))
         return
 
-    # 5) Триггеры трешняка
+    # 5) Триггеры трешняка — теперь чаще рандомно
     trigger = False
     if "трешняк" in low:
         trigger = True
@@ -1532,9 +1624,9 @@ def chat_text_handler(message):
                     "че будет", "чё будет", "как жизнь",
                 ])
             )
-            if is_question and random.random() < 0.55:
+            if is_question and random.random() < 0.7:
                 trigger = True
-            elif random.random() < 0.12:
+            elif random.random() < 0.25:
                 trigger = True
 
     if not trigger:
@@ -1544,7 +1636,7 @@ def chat_text_handler(message):
         with DB_LOCK:
             db = load_db()
         p = db["players"].get(uid)
-        addr_name = get_player_tag(p) if p else (message.from_user.first_name or "бродяга")
+        addr_name = get_player_mention(p) if p else (message.from_user.first_name or "бродяга")
     else:
         addr_name = message.from_user.first_name or "бродяга"
 
@@ -1767,7 +1859,7 @@ def on_callback(call):
                 bot.answer_callback_query(call.id, "Неделя прошла", show_alert=True)
                 return
             vote["ballots"][uid] = target_uid
-            target_name = get_player_tag(db["players"].get(target_uid))
+            target_name = get_player_name(db["players"].get(target_uid))
             save_db(db)
         bot.answer_callback_query(call.id, f"Голос за {target_name} учтён")
         return
@@ -1805,10 +1897,36 @@ def on_callback(call):
         bot.send_message(call.message.chat.id, text, reply_markup=main_menu_kb())
         return
 
+# ============ БЕЗОПАСНЫЙ ЗАПУСК POLLING (ПЕРЕЖИВАЕТ 409) ============
+def run_polling_forever():
+    try:
+        bot.remove_webhook()
+    except Exception:
+        pass
+    time.sleep(1)
+    while True:
+        try:
+            bot.infinity_polling(skip_pending=True, timeout=30, long_polling_timeout=30)
+        except telebot.apihelper.ApiTelegramException as e:
+            s = str(e)
+            if "409" in s or "Conflict" in s or "terminated by other" in s:
+                print(f"[409 CONFLICT] Другая копия бота ещё активна. Жду 15 сек... {e}")
+                time.sleep(15)
+                try:
+                    bot.remove_webhook()
+                except Exception:
+                    pass
+            else:
+                print(f"[API ERROR] {e}")
+                time.sleep(5)
+        except Exception as e:
+            print(f"[POLLING ERROR] {e}")
+            time.sleep(5)
+
 # ============ СТАРТ ============
 if __name__ == "__main__":
     start_health_server()
     ensure_bot_info()
     threading.Thread(target=assign_daily_tasks_loop, daemon=True).start()
     threading.Thread(target=periodic_trash_loop, daemon=True).start()
-    bot.infinity_polling(skip_pending=True, timeout=30, long_polling_timeout=30)
+    run_polling_forever()
