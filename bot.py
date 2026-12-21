@@ -21,16 +21,13 @@ GROUP_CHAT_ID = os.environ.get("GROUP_CHAT_ID", "").strip()
 DB_FILE = "db.json"
 DB_LOCK = threading.Lock()
 WEEK_SECONDS = 7 * 24 * 60 * 60
-TASK_HOUR = 9  # 09:00 по Москве
+TASK_HOUR = 9  # 09:00 МСК
 
-# Кто сейчас вводит имя или восстанавливает базу
 PENDING_ACTIONS = set()
-
-# Кэш инфы о боте
 BOT_ID = None
 BOT_USERNAME = None
 
-# ============ ТЕСТ (25 вопросов) ============
+# ============ ТЕСТ ============
 QUIZ_QUESTIONS = [
     ("Вы юзали?", 3),
     ("У вас был секс на улице?", 1),
@@ -58,19 +55,14 @@ QUIZ_QUESTIONS = [
     ("Занимались сексом в общественных местах (туалет в клубе, подъезд, кинотеатр, транспорт)?", 1),
     ("Срывали чье-то мероприятие (свадьбу, похороны, выпускной) так, что выводили с охраной?", 2),
 ]
-QUIZ_MAX = sum(p for _, p in QUIZ_QUESTIONS)  # 81
+QUIZ_MAX = sum(p for _, p in QUIZ_QUESTIONS)
 
 QUIZ_TITLES = [
-    (10, "🐣 Домашний пирожочек",
-         "Ты вообще случайно сюда зашёл. Для тебя трэш — забыть пакет на кассе или лечь спать после двух ночи."),
-    (25, "🎒 Юный авантюрист",
-         "Пару раз жизнь помотала, есть что вспомнить на вписке, но в целом всё культурно и без криминала."),
-    (45, "🍺 Ветеран вписок",
-         "Уважаемый человек на районе. Местами было страшно, местами стыдно, но зато какой лор!"),
-    (65, "👑 Мастер ТрЕшХаУсА",
-         "Тебе давно пора заводить свой канал и собирать донаты. Удивительно, что ты до сих пор на свободе и в здравом уме."),
-    (999, "🔥 Легенда, выживший вопреки",
-          "Ты прошёл эту игру на ультра-харде. Срочно надиктовывай биографию, пока не забыл."),
+    (10, "🐣 Домашний пирожочек", "Ты вообще случайно сюда зашёл. Для тебя трэш — забыть пакет на кассе или лечь спать после двух ночи."),
+    (25, "🎒 Юный авантюрист", "Пару раз жизнь помотала, есть что вспомнить на вписке, но в целом всё культурно и без криминала."),
+    (45, "🍺 Ветеран вписок", "Уважаемый человек на районе. Местами было страшно, местами стыдно, но зато какой лор!"),
+    (65, "👑 Мастер ТрЕшХаУсА", "Тебе давно пора заводить свой канал и собирать донаты. Удивительно, что ты до сих пор на свободе и в здравом уме."),
+    (999, "🔥 Легенда, выживший вопреки", "Ты прошёл эту игру на ультра-харде. Срочно надиктовывай биографию, пока не забыл."),
 ]
 
 def get_title(score):
@@ -113,63 +105,34 @@ TASKS = [
     ("Сделать селфи с 5 незнакомцами за 10 минут", "selfie5"),
 ]
 
-# ============ МРАЧНЫЕ КАРТИНКИ РОССИИ ============
 TASK_IMG_TAGS = {
-    "drunk": "alcohol,bottle,street,dark",
-    "shoes_road": "russia,road,night,dark",
-    "dogface": "russia,podezd,panelka,dark",
-    "quadro": "russia,dvor,night,panelka",
-    "sleep_street": "homeless,bench,street,russia",
-    "fountain": "russia,night,water,dark",
-    "mud": "russia,dvor,gryaz,dark",
-    "shave": "russia,panelka,bathroom,old",
-    "dye": "russia,podezd,graffiti,dark",
-    "beggar": "homeless,russia,metro,street",
-    "roof": "russia,roof,night,panelka",
-    "slippers": "russia,podezd,panelka,old",
-    "chug": "alcohol,drunk,party,night",
-    "onion": "russia,kitchen,old,panelka",
-    "lemon": "russia,kitchen,panelka,dark",
-    "excall": "russia,night,phone,dark",
-    "spam": "russia,night,phone,street",
-    "anthem": "russia,street,winter,night",
-    "tattoo": "russia,podezd,graffiti,wall",
-    "pillow": "russia,dvor,night,panelka",
-    "drunk_act": "drunk,street,night,russia",
-    "cafe": "russia,cafe,night,old",
-    "karaoke": "russia,karaoke,night,dark",
-    "pajama_store": "russia,store,night,panelka",
-    "scream": "russia,forest,night,dark",
-    "grandpa": "russia,old,man,street",
-    "hug": "russia,street,homeless,night",
-    "lift": "russia,street,people,night",
-    "chastushka": "russia,store,panelka,old",
-    "selfie5": "russia,street,group,night",
+    "drunk": "alcohol,bottle,street,dark", "shoes_road": "russia,road,night,dark",
+    "dogface": "russia,podezd,panelka,dark", "quadro": "russia,dvor,night,panelka",
+    "sleep_street": "homeless,bench,street,russia", "fountain": "russia,night,water,dark",
+    "mud": "russia,dvor,gryaz,dark", "shave": "russia,panelka,bathroom,old",
+    "dye": "russia,podezd,graffiti,dark", "beggar": "homeless,russia,metro,street",
+    "roof": "russia,roof,night,panelka", "slippers": "russia,podezd,panelka,old",
+    "chug": "alcohol,drunk,party,night", "onion": "russia,kitchen,old,panelka",
+    "lemon": "russia,kitchen,panelka,dark", "excall": "russia,night,phone,dark",
+    "spam": "russia,night,phone,street", "anthem": "russia,street,winter,night",
+    "tattoo": "russia,podezd,graffiti,wall", "pillow": "russia,dvor,night,panelka",
+    "drunk_act": "drunk,street,night,russia", "cafe": "russia,cafe,night,old",
+    "karaoke": "russia,karaoke,night,dark", "pajama_store": "russia,store,night,panelka",
+    "scream": "russia,forest,night,dark", "grandpa": "russia,old,man,street",
+    "hug": "russia,street,homeless,night", "lift": "russia,street,people,night",
+    "chastushka": "russia,store,panelka,old", "selfie5": "russia,street,group,night",
 }
-
 DARK_TAG_POOL = [
-    "russia,panelka,dark",
-    "russia,podezd,night",
-    "russia,street,winter,dark",
-    "russia,dvor,alcohol",
-    "homeless,street,russia",
-    "gopnik,russia,street",
-    "russia,night,alley",
-    "ussr,building,dark",
-    "russia,smoke,street",
-    "russia,metro,night",
-    "alcohol,bottle,street,dark",
-    "russia,village,old,dark",
-    "brutalism,building,russia",
-    "russia,rain,street,night",
-    "russia,railway,night",
+    "russia,panelka,dark", "russia,podezd,night", "russia,street,winter,dark",
+    "russia,dvor,alcohol", "homeless,street,russia", "gopnik,russia,street",
+    "russia,night,alley", "ussr,building,dark", "russia,smoke,street",
+    "russia,metro,night", "alcohol,bottle,street,dark", "russia,village,old,dark",
+    "brutalism,building,russia", "russia,rain,street,night", "russia,railway,night",
 ]
 
 def task_image(seed):
     seed_s = str(seed)
-    tag = TASK_IMG_TAGS.get(seed_s)
-    if not tag:
-        tag = DARK_TAG_POOL[zlib.crc32(seed_s.encode()) % len(DARK_TAG_POOL)]
+    tag = TASK_IMG_TAGS.get(seed_s) or DARK_TAG_POOL[zlib.crc32(seed_s.encode()) % len(DARK_TAG_POOL)]
     lock = (zlib.crc32(seed_s.encode()) % 9000) + 1
     return f"https://loremflickr.com/800/600/{tag}?lock={lock}"
 
@@ -177,20 +140,43 @@ def fallback_image(seed):
     lock = (zlib.crc32(str(seed).encode()) % 9000) + 1
     return f"https://picsum.photos/seed/{lock}/800/600?grayscale&blur=1"
 
-# ============ МАТЕРШИННИК "ТРЕШНЯК" ============
+# ============ МАТЕРШИННИК ============
 TRASH_WORDS = [
     "сука", "блять", "пиздец", "уебище", "гандон", "мразота",
     "давалка", "шалава", "грязнулька", "шлюха", "пидор",
     "ебень", "марамойка", "швабра", "пидорок", "униженный петух",
 ]
 
-def generate_treshnyak_reply(text):
+FORECAST_PHRASES = [
+    "день пройдёт как в падике без света — {w}",
+    "утром проспишь, днём охуеешь, вечером бухать — {w}",
+    "ждёшь день как зарплату — {w}",
+    "соседи сверху решат, что ты им должен — {w}",
+    "начальник или препод включит режим суки — {w}",
+    "кошелёк опустеет быстрее, чем унитаз смывает — {w}",
+    "на улице будет мрачно, как в подъезде — {w}",
+    "вечером лавочка и пиво, если не {w}",
+    "бывшая или бывший всплывёт — {w}",
+    "интернет отвалится в самый момент — {w}",
+    "деньги уйдут как вода в унитаз — {w}",
+    "будет весело, как на пожаре в дурдоме — {w}",
+    "сон будет странный, как программа по НТВ — {w}",
+    "кто-то из чата опять {w}",
+    "сегодня ты главный {w}",
+]
+
+def _fmt(template, name=""):
+    if name:
+        return template.replace("{name}", name)
+    return template.replace("{name}, ", "").replace("{name}", "")
+
+def generate_treshnyak_reply(text, addressed_name=""):
     raw = (text or "").strip()
     low = raw.lower()
     idx = low.find("трешняк")
     query = raw[idx + len("трешняк"):].strip(" ,.!?-—:;") if idx != -1 else raw
-
     q = query.lower()
+    name = addressed_name or ""
 
     k = random.choice([1, 2])
     chosen = random.sample(TRASH_WORDS, k)
@@ -199,97 +185,196 @@ def generate_treshnyak_reply(text):
 
     greetings = ["привет", "здарова", "хай", "ку", "доброе утро", "добрый день", "добрый вечер"]
     how_are = ["как дела", "как ты", "че как", "чё как", "как жизнь", "как настроение", "как сам", "как сама"]
-    fortune = ["день", "пройдет", "пройдёт", "гадание", "погадай", "судьба", "будущее", "что меня ждет", "что будет", "прогноз", "удача"]
-    money = ["деньги", "бабки", "зарплата", "долг", "кредит", "ставки", "крипта"]
-    work = ["работа", "учеба", "учёба", "сессия", "начальник", "шеф", "экзамен", "пара"]
+    fortune = ["день", "пройдет", "пройдёт", "гадание", "погадай", "судьба", "будущее",
+               "что меня ждет", "что будет", "прогноз", "удача"]
+    money = ["деньги", "бабки", "зарплата", "долг", "кредит", "ставки", "крипта", "бабло"]
+    work = ["работа", "учеба", "учёба", "сессия", "начальник", "шеф", "экзамен", "пара", "универ"]
     love = ["любовь", "отношения", "бывшая", "бывший", "девушка", "парень", "свидание", "секс"]
-    weather = ["погода", "холодно", "дождь", "зима", "лето", "завтра"]
+    weather = ["погода", "холодно", "дождь", "зима", "лето", "завтра", "снег"]
+    food = ["еда", "жрать", "голод", "пиво", "водка", "бухать", "алкоголь", "пожрать", "столовая"]
+    games = ["игра", "дота", "кс", "комп", "телефон", "инет", "интернет", "тикток", "ютуб"]
+    sleep = ["спать", "сон", "выспаться", "будильник", "утро"]
+    party = ["тусовка", "вписка", "движ", "клуб", "вечеринка", "гулять"]
+    insult = ["ты ", "сам ", "дурак", "лох", "чмо", "пидор", "сука", "блять", "нахуй", "уебок", "мразь"]
+    about_bot = ["кто ты", "как тебя зовут", "что ты умеешь", "ты бот", "твое имя", "твоё имя"]
+    thanks = ["спасибо", "благодарю", "спс"]
+    bye = ["пока", "до связи", "увидимся", "давай"]
+    compliment = ["крутой", "молодец", "красава", "умница", "хорош"]
 
-    context = ""
+    context = None
 
     if any(w in q for w in greetings):
         context = random.choice([
-            "привет-привет, чё припёрся в наш падик",
-            "здарова, чё как сам, чё молчишь как в кредитном отделении",
-            "привет, давно тебя тут не было, уже думали ты в дурку загремел",
+            "привет-привет, {name}, чё припёрся в наш падик",
+            "здарова, {name}, чё как сам, чё молчишь как в кредитном отделении",
+            "привет, {name}, давно тебя тут не было, уже думали ты в дурку загремел",
+            "о, {name}, явился, не запылился",
         ])
     elif any(w in q for w in how_are):
         context = random.choice([
-            "дела как в падике в три ночи — свет мигает, соседи орут, но жить можно",
-            "дела нормально, только настроение как у бомжа на морозе",
-            "дела пиздато, но лучше не спрашивай, а то расскажу всю биографию",
-            "как дела? Как в коммуналке после отключения горячей воды",
+            "дела как в падике в три ночи — свет мигает, соседи орут, но жить можно, {name}",
+            "дела нормально, только настроение как у бомжа на морозе, {name}",
+            "дела пиздато, но лучше не спрашивай, а то расскажу всю биографию, {name}",
+            "как дела? Как в коммуналке после отключения горячей воды, {name}",
         ])
     elif any(w in q for w in fortune):
         morning = random.choice([
-            "автобус уйдёт прямо перед носом",
-            "сосед сверху включит перфоратор в 7 утра",
-            "в падике опять кто-то разобьёт лампочку",
-            "кошелёк окажется пустым, как холодильник у студента",
+            "автобус уйдёт прямо перед носом", "сосед сверху включит перфоратор в 7 утра",
+            "в падике опять кто-то разобьёт лампочку", "кошелёк окажется пустым, как холодильник у студента",
             "будильник ты проспишь, как последняя шалава",
         ])
         afternoon = random.choice([
-            "начальник или препод вынесет весь мозг",
-            "в магазине опять всё подорожает",
-            "друг попросит в долг до получки",
-            "интернет отвалится в самый нужный момент",
+            "начальник или препод вынесет весь мозг", "в магазине опять всё подорожает",
+            "друг попросит в долг до получки", "интернет отвалится в самый нужный момент",
             "в столовке кончится еда",
         ])
         evening = random.choice([
             "ждёт лавочка с пивом и философские разговоры про смысл жизни",
-            "бывшая/бывший напомнит о себе",
-            "придётся тащиться через весь город в час пик",
-            "соседи устроят гулянку без тебя",
-            "кредитка напомнит о своём существовании",
+            "бывшая/бывший напомнит о себе", "придётся тащиться через весь город в час пик",
+            "соседи устроят гулянку без тебя", "кредитка напомнит о своём существовании",
         ])
         night = random.choice([
-            "сон будет странный, как программа по НТВ",
-            "приснится работа или учёба",
-            "телефон сядет в самый неподходящий момент",
-            "будешь втыкать в потолок до трёх ночи",
+            "сон будет странный, как программа по НТВ", "приснится работа или учёба",
+            "телефон сядет в самый неподходящий момент", "будешь втыкать в потолок до трёх ночи",
         ])
-        context = (f"Насчёт твоего дня гадание такое: утром — {morning}; "
-                   f"днём — {afternoon}; вечером — {evening}; а ночью — {night}.")
+        context = f"Насчёт твоего дня гадание такое, {name}: утром — {morning}; днём — {afternoon}; вечером — {evening}; а ночью — {night}."
     elif any(w in q for w in money):
         context = random.choice([
-            "с бабками беда — уйдут как вода в унитаз, ещё и должен останешься",
-            "деньги придут и тут же уйдут на долги, кредиты и прочую хуйню",
-            "про финансы лучше не начинай, а то инфаркт схватишь",
+            "с бабками беда, {name} — уйдут как вода в унитаз, ещё и должен останешься",
+            "деньги придут и тут же уйдут на долги, кредиты и прочую хуйню, {name}",
+            "про финансы лучше не начинай, {name}, а то инфаркт схватишь",
         ])
     elif any(w in q for w in work):
         context = random.choice([
-            "на работе/учёбе будет весело, как на пожаре в дурдоме",
-            "начальник будет докапываться до всего, даже до твоей рожи",
-            "учёба/работа — сплошная нервотрёпка, готовься",
+            "на работе/учёбе будет весело, как на пожаре в дурдоме, {name}",
+            "начальник будет докапываться до всего, даже до твоей рожи, {name}",
+            "учёба/работа — сплошная нервотрёпка, готовься, {name}",
         ])
     elif any(w in q for w in love):
         context = random.choice([
-            "в любви будет полный бардак, как в общаге после пьянки",
-            "бывшая/бывший всплывёт как говно в проруби",
-            "свидание пройдёт странно, но запомнится",
+            "в любви будет полный бардак, как в общаге после пьянки, {name}",
+            "бывшая/бывший всплывёт как говно в проруби, {name}",
+            "свидание пройдёт странно, но запомнится, {name}",
         ])
     elif any(w in q for w in weather):
         context = random.choice([
-            "погода будет мрачная, как стены в панельке",
-            "будет холодно и сыро, как в подъезде без окон",
-            "на улице опять серо и тоскливо",
+            "погода будет мрачная, как стены в панельке, {name}",
+            "будет холодно и сыро, как в подъезде без окон, {name}",
+            "на улице опять серо и тоскливо, {name}",
+        ])
+    elif any(w in q for w in food):
+        context = random.choice([
+            "жрать будет нечего, кроме макарон по-флотски, {name}",
+            "бухать сегодня — святое дело, {name}",
+            "пиво будет тёплым, как в ларьке у вокзала, {name}",
+            "с голоду не сдохнешь, но придётся потерпеть, {name}",
+        ])
+    elif any(w in q for w in games):
+        context = random.choice([
+            "в играх тебя опять будут выносить как последнего, {name}",
+            "телефон сядет в самый неподходящий момент, {name}",
+            "инет будет тормозить как в общаге, {name}",
+        ])
+    elif any(w in q for w in sleep):
+        context = random.choice([
+            "поспать сегодня не получится, {name}",
+            "будильник прозвенит как сука, {name}",
+            "сон будет чуткий, как у бомжа на вокзале, {name}",
+        ])
+    elif any(w in q for w in party):
+        context = random.choice([
+            "тусовка будет дикая, {name}, но утром будет больно",
+            "на вписке опять кто-то разобьёт что-то, {name}",
+            "движ будет как в падике при пожаре, {name}",
+        ])
+    elif any(w in q for w in about_bot):
+        context = random.choice([
+            "я местный бот-матершинник, зови меня Трешняк, {name}",
+            "я тут за главного матершинника, {name}",
+            "я бот, который говорит то, что другие стесняются, {name}",
+        ])
+    elif any(w in q for w in thanks):
+        context = random.choice([
+            "не за что, {name}, обращайся",
+            "да ладно, {name}, не благодари",
+            "спасибо в карман не положишь, {name}",
+        ])
+    elif any(w in q for w in bye):
+        context = random.choice([
+            "давай, {name}, не забудь помыться",
+            "пока, {name}, не отсвечивай в падике",
+            "до связи, {name}, удачи там",
+        ])
+    elif any(w in q for w in compliment):
+        context = random.choice([
+            "да я знаю, {name}, что я хорош",
+            "спасибо, {name}, но ты тоже не подарок",
+            "ладно, {name}, уговорил",
+        ])
+    elif any(w in q for w in insult):
+        context = random.choice([
+            "сам такой, {name}",
+            "да пошёл ты, {name}",
+            "чё ты мне тыкаешь, {name}",
+            "слышь, {name}, потише",
+            "да я тебя сейчас в падике закопаю, {name}",
         ])
     else:
-        words = [w for w in re.findall(r"[а-яёa-z0-9]{3,}", q) if w not in ("трешняк", "это", "как", "что", "мне", "тебя", "твой")]
+        words = [w for w in re.findall(r"[а-яёa-z0-9]{3,}", q)
+                 if w not in ("трешняк", "это", "как", "что", "мне", "тебя", "твой", "твоя", "твое", "твоё")]
         topic = max(words, key=len) if words else "твоя тема"
         context = random.choice([
-            f"Насчёт «{topic}» — будет полный бардак, но потом разгребёшься",
-            f"«{topic}» — это как падик без света: страшно, но пройти можно",
-            f"По поводу «{topic}» — не надейся на лучшее, готовься к веселому",
-            f"Тут про «{topic}» можно сказать одно — будет очень бурно",
+            f"Насчёт «{topic}» — будет полный бардак, но потом разгребёшься, {name}",
+            f"«{topic}» — это как падик без света: страшно, но пройти можно, {name}",
+            f"По поводу «{topic}» — не надейся на лучшее, готовься к веселому, {name}",
+            f"Тут про «{topic}» можно сказать одно — будет очень бурно, {name}",
+            f"«{topic}»? Ну ты и выбрал тему, {name}",
         ])
 
-    if w2:
-        reply = f"{w1.capitalize()}, {context}, {w2}!"
-    else:
-        reply = f"{w1.capitalize()}, {context}!"
+    context = _fmt(context, name).strip()
 
-    return reply
+    if w2:
+        tail = f"{w1}, {w2}"
+    else:
+        tail = w1
+
+    variants = [
+        f"{context}, {tail}!",
+        f"{tail.capitalize()}, {context}!",
+        f"Слушай, {context}, {tail}.",
+        f"Бля, {context}, {tail}!",
+        f"Ну ты и {tail}, {context}.",
+    ]
+    return random.choice(variants)
+
+def generate_short_forecast():
+    phrase = random.choice(FORECAST_PHRASES)
+    w = random.choice(TRASH_WORDS)
+    return phrase.format(w=w)
+
+def generate_morning_forecast(db):
+    players = [p for p in db.get("players", {}).values() if not p.get("eliminated")]
+    if not players:
+        players = list(db.get("players", {}).values())
+    if not players:
+        return None
+
+    lines = ["☀️ <b>Доброе утро, падлы!</b>", ""]
+    shown = players[:20]
+    for p in shown:
+        if p.get("username"):
+            mention = "@" + p["username"]
+        else:
+            mention = html.escape(p.get("name", "бродяга"))
+        phrase = generate_short_forecast()
+        lines.append(f"• {mention} — {html.escape(phrase)}")
+
+    if len(players) > 20:
+        lines.append(f"…и остальные тоже {random.choice(TRASH_WORDS)}!")
+
+    lines.append("")
+    lines.append(f"Кто первый проебётся — тот {random.choice(TRASH_WORDS)}!")
+    return "\n".join(lines)
 
 def generate_periodic_trash_message(db):
     players = [p for p in db.get("players", {}).values() if not p.get("eliminated")]
@@ -297,13 +382,16 @@ def generate_periodic_trash_message(db):
         players = list(db.get("players", {}).values())
 
     if players:
-        picks = random.sample(players, min(2, len(players)))
+        if random.random() < 0.35:
+            picks = players[:10]
+        else:
+            picks = random.sample(players, min(2, len(players)))
         parts = []
         for p in picks:
             if p.get("username"):
-                parts.append(f"@{p['username']}")
+                parts.append("@" + p["username"])
             else:
-                parts.append(html.escape(p.get("name", "бродяга")))
+                parts.append(p.get("name", "бродяга"))
         addr = ", ".join(parts)
     else:
         addr = random.choice(["эй, падик", "народ в хате", "вы там чё притихли"])
@@ -317,8 +405,10 @@ def generate_periodic_trash_message(db):
     ])
     reply = generate_treshnyak_reply("трешняк " + topic)
     if random.random() < 0.5:
-        return html.escape(f"{addr}, {reply}")
-    return html.escape(f"{reply} {addr}")
+        msg = f"{addr}, {reply}"
+    else:
+        msg = f"{reply} {addr}"
+    return html.escape(msg)
 
 # ============ БАЗА ============
 DEFAULT_DB = {
@@ -327,6 +417,7 @@ DEFAULT_DB = {
     "chats": {},
     "proofs": {},
     "counters": {"proof": 0},
+    "last_forecast_date": None,
 }
 
 def save_db(data):
@@ -385,18 +476,14 @@ def format_rating(db):
     players = db.get("players", {})
     if not players:
         return "<b>ТрЕшХаУс</b>\nПока никого нет."
-    ordered = sorted(
-        players.items(),
-        key=lambda kv: (bool(kv[1].get("eliminated")), -float(kv[1].get("score", 0)))
-    )
+    ordered = sorted(players.items(),
+                     key=lambda kv: (bool(kv[1].get("eliminated")), -float(kv[1].get("score", 0))))
     lines = ["<b>РЕЙТИНГ ТРЭШ-ХАУСА</b>"]
     for i, (_, p) in enumerate(ordered, start=1):
         status = "тест пройден" if p.get("quiz_done") else "ждёт тест"
         elim = " ☠️ ВЫГНАН" if p.get("eliminated") else ""
-        lines.append(
-            f"{i}. <b>{html.escape(p.get('name', 'Игрок'))}</b> — "
-            f"{p.get('score', 0)} балл. ({level_name(p)}, {status}){elim}"
-        )
+        lines.append(f"{i}. <b>{html.escape(p.get('name', 'Игрок'))}</b> — "
+                     f"{p.get('score', 0)} балл. ({level_name(p)}, {status}){elim}")
     return "\n".join(lines)
 
 # ============ ГОЛОСОВАНИЕ НА ВЫЛЕТ ============
@@ -408,11 +495,8 @@ def start_vote_for_chat(db, chat_id):
     now = int(time.time())
     chat["roster_locked"] = True
     chat["vote"] = {
-        "active": True,
-        "started_at": now,
-        "ends_at": now + WEEK_SECONDS,
-        "topic": "Еженедельное голосование на вылет",
-        "ballots": {},
+        "active": True, "started_at": now, "ends_at": now + WEEK_SECONDS,
+        "topic": "Еженедельное голосование на вылет", "ballots": {},
     }
     return True, "Еженедельное голосование открыто на 7 дней!"
 
@@ -425,10 +509,8 @@ def vote_kb(db, chat_id):
             f"Голос за: {p.get('name', 'Игрок')}",
             callback_data=f"cast:{chat_id}:{uid}",
         ))
-    kb.add(
-        types.InlineKeyboardButton("Итоги", callback_data=f"vresult:{chat_id}"),
-        types.InlineKeyboardButton("Закрыть раунд", callback_data=f"vclose:{chat_id}"),
-    )
+    kb.add(types.InlineKeyboardButton("Итоги", callback_data=f"vresult:{chat_id}"),
+           types.InlineKeyboardButton("Закрыть раунд", callback_data=f"vclose:{chat_id}"))
     return kb
 
 def format_vote_results(db, chat_id):
@@ -439,11 +521,9 @@ def format_vote_results(db, chat_id):
     counts = {}
     for target in vote.get("ballots", {}).values():
         counts[target] = counts.get(target, 0) + 1
-    lines = [
-        f"<b>{html.escape(vote.get('topic', 'Голосование'))}</b>",
-        f"Статус: {'идёт' if vote.get('active') else 'завершено'}",
-        f"Голосов: {len(vote.get('ballots', {}))}",
-    ]
+    lines = [f"<b>{html.escape(vote.get('topic', 'Голосование'))}</b>",
+             f"Статус: {'идёт' if vote.get('active') else 'завершено'}",
+             f"Голосов: {len(vote.get('ballots', {}))}"]
     if not counts:
         lines.append("Пока никто не проголосовал.")
     else:
@@ -452,7 +532,7 @@ def format_vote_results(db, chat_id):
             lines.append(f"• {html.escape(name)}: {cnt}")
     return "\n".join(lines)
 
-# ============ HEALTH SERVER ============
+# ============ HEALTH ============
 def start_health_server():
     port = int(os.environ.get("PORT", "10000"))
     class H(BaseHTTPRequestHandler):
@@ -477,7 +557,6 @@ def ensure_bot_info():
         except Exception as e:
             print(f"[BOT INFO] {e}")
 
-# ============ БЕЗОПАСНАЯ ОТПРАВКА ФОТО ============
 def send_photo_safe(chat_id, image_url, caption="", reply_markup=None, seed="dark"):
     try:
         return bot.send_photo(chat_id, image_url, caption=caption, reply_markup=reply_markup)
@@ -504,7 +583,7 @@ def send_quiz_question(chat_id, uid, q_idx):
         reply_markup=kb,
     )
 
-# ============ ФОНОВЫЙ ЦИКЛ ЗАДАНИЙ И ВЫГОНА ============
+# ============ ФОНОВЫЙ ЦИКЛ ============
 def process_expired_votes(db):
     now = int(time.time())
     out = []
@@ -533,10 +612,17 @@ def assign_daily_tasks_loop():
             today = now.date().isoformat()
             eliminations = []
             to_send = []
+            forecast_text = None
 
             with DB_LOCK:
                 db = load_db()
                 eliminations = process_expired_votes(db)
+
+                if GROUP_CHAT_ID and now.hour >= TASK_HOUR and db.get("last_forecast_date") != today:
+                    forecast_text = generate_morning_forecast(db)
+                    if forecast_text:
+                        db["last_forecast_date"] = today
+
                 if now.hour >= TASK_HOUR:
                     for uid, p in db["players"].items():
                         if p.get("eliminated"):
@@ -546,21 +632,23 @@ def assign_daily_tasks_loop():
                         task_text, seed = random.choice(TASKS)
                         image = task_image(seed)
                         p["current_task"] = {
-                            "date": today,
-                            "task": task_text,
-                            "image": image,
-                            "status": "pending",
-                            "proof_id": None,
+                            "date": today, "task": task_text, "image": image,
+                            "status": "pending", "proof_id": None,
                         }
                         p["last_task_date"] = today
                         to_send.append((uid, task_text, image))
                 save_db(db)
 
+            if forecast_text:
+                try:
+                    bot.send_message(int(GROUP_CHAT_ID), forecast_text)
+                except Exception as e:
+                    print(f"[FORECAST] {e}")
+
             for chat_id, victim_uid, name in eliminations:
                 try:
                     send_photo_safe(
-                        chat_id,
-                        task_image("elim_podezd"),
+                        chat_id, task_image("elim_podezd"),
                         caption=f"☠️ <b>Еженедельное выбывание</b>\n\nИгрок <b>{html.escape(name)}</b> покидает игру.",
                         seed=f"elim_{victim_uid}",
                     )
@@ -570,14 +658,11 @@ def assign_daily_tasks_loop():
             for uid, task_text, image in to_send:
                 try:
                     send_photo_safe(
-                        int(uid),
-                        image,
-                        caption=(
-                            f"🎯 <b>Треш-задание на сегодня</b>\n\n"
-                            f"{html.escape(task_text)}\n\n"
-                            f"📸 Когда выполнишь — пришли фото/видео-пруф <b>в этот чат</b>.\n"
-                            f"Пруф попадёт в беседу, все проголосуют 👍/👎."
-                        ),
+                        int(uid), image,
+                        caption=(f"🎯 <b>Треш-задание на сегодня</b>\n\n"
+                                 f"{html.escape(task_text)}\n\n"
+                                 f"📸 Когда выполнишь — пришли фото/видео-пруф <b>в этот чат</b>.\n"
+                                 f"Пруф попадёт в беседу, все проголосуют 👍/👎."),
                         seed=uid,
                     )
                 except Exception as e:
@@ -586,9 +671,8 @@ def assign_daily_tasks_loop():
             print(f"[LOOP] {e}")
         time.sleep(300)
 
-# ============ АВТО-ТРЕШНЯК В БЕСЕДУ ============
+# ============ АВТО-ТРЕШНЯК ============
 def periodic_trash_loop():
-    # первая пауза 10–20 мин после старта, потом каждые 15–35 мин
     time.sleep(random.randint(10 * 60, 20 * 60))
     while True:
         try:
@@ -637,13 +721,8 @@ def handle_media(message):
         db["counters"]["proof"] += 1
         proof_id = f"p{db['counters']['proof']}"
         db["proofs"][proof_id] = {
-            "uid": uid,
-            "task": ct["task"],
-            "date": ct["date"],
-            "status": "voting",
-            "yes": 0,
-            "no": 0,
-            "voters": {},
+            "uid": uid, "task": ct["task"], "date": ct["date"],
+            "status": "voting", "yes": 0, "no": 0, "voters": {},
             "group_chat_id": str(proof_target_chat(message.chat.id)),
             "group_message_id": None,
         }
@@ -657,10 +736,8 @@ def handle_media(message):
         types.InlineKeyboardButton("👍 Выполнено", callback_data=f"pv:1:{proof_id}"),
         types.InlineKeyboardButton("👎 Не верю", callback_data=f"pv:0:{proof_id}"),
     )
-    caption = (
-        f"📣 <b>{html.escape(p.get('name', 'Игрок'))}</b> сдаёт задание:\n\n"
-        f"🎯 {html.escape(ct['task'])}\n\nГолосуем 👍 / 👎"
-    )
+    caption = (f"📣 <b>{html.escape(p.get('name', 'Игрок'))}</b> сдаёт задание:\n\n"
+               f"🎯 {html.escape(ct['task'])}\n\nГолосуем 👍 / 👎")
     try:
         if ptype == "photo":
             sent = bot.send_photo(target_chat, file_id, caption=caption, reply_markup=kb)
@@ -694,15 +771,9 @@ def save_player_name(message, uid):
     with DB_LOCK:
         db = load_db()
         player = db["players"].setdefault(uid, {
-            "name": name,
-            "username": message.from_user.username or "",
-            "score": 0,
-            "zero": False,
-            "quiz_done": False,
-            "quiz_score": 0,
-            "eliminated": False,
-            "last_task_date": None,
-            "current_task": None,
+            "name": name, "username": message.from_user.username or "",
+            "score": 0, "zero": False, "quiz_done": False, "quiz_score": 0,
+            "eliminated": False, "last_task_date": None, "current_task": None,
         })
         player["name"] = name
         player["username"] = message.from_user.username or ""
@@ -713,20 +784,16 @@ def save_player_name(message, uid):
 @bot.message_handler(commands=["start", "game", "menu"])
 def cmd_start(message):
     send_photo_safe(
-        message.chat.id,
-        task_image("panelka_trash"),
-        caption=(
-            "<b>Мини-игра ТрЕшХаУс</b>\n\n"
-            "1. Впиши своё имя.\n"
-            "2. Пройди тест новичка (25 вопросов, баллы за «да»).\n"
-            "3. Каждый день в 09:00 приходит треш-задание с мрачной картинкой.\n"
-            "4. Выполнил → шли фото/видео-пруф боту в личку → беседа голосует 👍/👎.\n"
-            "5. Раз в неделю — голосование на вылет.\n\n"
-            "Рейтинг в беседе: <code>/rating</code>\n"
-            "Бот-матершинник сам иногда пишет в беседу и отвечает на вопросы."
-        ),
-        reply_markup=main_menu_kb(),
-        seed="start_trash",
+        message.chat.id, task_image("panelka_trash"),
+        caption=("<b>Мини-игра ТрЕшХаУс</b>\n\n"
+                 "1. Впиши своё имя.\n"
+                 "2. Пройди тест новичка (25 вопросов, баллы за «да»).\n"
+                 "3. Каждый день в 09:00 приходит треш-задание с мрачной картинкой.\n"
+                 "4. Выполнил → шли фото/видео-пруф боту в личку → беседа голосует 👍/👎.\n"
+                 "5. Раз в неделю — голосование на вылет.\n\n"
+                 "Рейтинг в беседе: <code>/rating</code>\n"
+                 "Бот-матершинник сам пишет в беседу и отвечает на вопросы."),
+        reply_markup=main_menu_kb(), seed="start_trash",
     )
 
 @bot.message_handler(commands=["mytask"])
@@ -741,11 +808,8 @@ def cmd_mytask(message):
         ct = p["current_task"]
     status_map = {"pending": "⏳ ожидает", "voting": "🗳 на голосовании",
                   "done": "✅ засчитано", "failed": "❌ провалено"}
-    caption = (
-        f"📅 <b>Задание на {ct['date']}</b>\n\n"
-        f"{html.escape(ct['task'])}\n\n"
-        f"Статус: {status_map.get(ct['status'], ct['status'])}"
-    )
+    caption = (f"📅 <b>Задание на {ct['date']}</b>\n\n{html.escape(ct['task'])}\n\n"
+               f"Статус: {status_map.get(ct['status'], ct['status'])}")
     send_photo_safe(message.chat.id, ct["image"], caption=caption, seed=uid)
 
 @bot.message_handler(commands=["alltasks"])
@@ -765,10 +829,8 @@ def cmd_alltasks(message):
         ct = p.get("current_task")
         if ct:
             s = {"pending": "⏳", "voting": "🗳", "done": "✅", "failed": "❌"}.get(ct["status"], ct["status"])
-            caption = (
-                f"👤 <b>{name}</b>  ·  очки: <b>{score}</b>\n"
-                f"📅 {ct['date']}\n🎯 {html.escape(ct['task'])}\nСтатус: {s}"
-            )
+            caption = (f"👤 <b>{name}</b>  ·  очки: <b>{score}</b>\n"
+                       f"📅 {ct['date']}\n🎯 {html.escape(ct['task'])}\nСтатус: {s}")
             send_photo_safe(message.chat.id, ct["image"], caption=caption, seed=uid)
         else:
             bot.send_message(message.chat.id, f"👤 <b>{name}</b> · очки: <b>{score}</b> · задания нет")
@@ -784,7 +846,7 @@ def cmd_rating(message):
         send_photo_safe(message.chat.id, task_image("rating_panelka"), caption="<b>РЕЙТИНГ ТРЭШ-ХАУСА</b>", seed="rating")
         bot.send_message(message.chat.id, text)
 
-# ============ БЭКАП / ВОССТАНОВЛЕНИЕ ============
+# ============ БЭКАП ============
 @bot.message_handler(commands=["backup"])
 def cmd_backup(message):
     if not is_admin(message.from_user.id):
@@ -822,7 +884,7 @@ def do_restore(message):
     except Exception as e:
         bot.reply_to(message, f"Ошибка: {e}")
 
-# ============ ТРЕШНЯК В ЧАТЕ (С ТРИГГЕРОМ И БЕЗ) ============
+# ============ ТРЕШНЯК В ЧАТЕ ============
 @bot.message_handler(content_types=["text"])
 def chat_text_handler(message):
     text = message.text or ""
@@ -849,7 +911,6 @@ def chat_text_handler(message):
     mention_me = bool(BOT_USERNAME and ("@" + BOT_USERNAME) in low)
 
     trigger = False
-
     if "трешняк" in low:
         trigger = True
     elif is_group:
@@ -867,13 +928,18 @@ def chat_text_handler(message):
             )
             if is_question and random.random() < 0.65:
                 trigger = True
-            elif random.random() < 0.12:
+            elif random.random() < 0.15:
                 trigger = True
 
     if not trigger:
         return
 
-    reply = generate_treshnyak_reply(text)
+    if is_group and message.from_user.username:
+        addr_name = "@" + message.from_user.username
+    else:
+        addr_name = message.from_user.first_name or message.from_user.username or "бродяга"
+
+    reply = generate_treshnyak_reply(text, addressed_name=addr_name)
     bot.reply_to(message, html.escape(reply))
 
 # ============ CALLBACKS ============
@@ -898,12 +964,8 @@ def on_callback(call):
             db["quiz_progress"][uid] = {"index": 0, "score": 0}
             save_db(db)
         bot.answer_callback_query(call.id)
-        send_photo_safe(
-            call.message.chat.id,
-            task_image("quiz_podezd"),
-            caption="📋 <b>Тест новичка</b>\n\nОтвечай честно. За «Да» — баллы.",
-            seed="quiz",
-        )
+        send_photo_safe(call.message.chat.id, task_image("quiz_podezd"),
+                        caption="📋 <b>Тест новичка</b>\n\nОтвечай честно. За «Да» — баллы.", seed="quiz")
         send_quiz_question(call.message.chat.id, uid, 0)
         return
 
@@ -935,14 +997,9 @@ def on_callback(call):
                 total_pts = prog.pop("score")
                 db["quiz_progress"].pop(uid, None)
                 p = db["players"].setdefault(uid, {
-                    "name": call.from_user.first_name or "Игрок",
-                    "score": 0,
-                    "zero": False,
-                    "quiz_done": False,
-                    "quiz_score": 0,
-                    "eliminated": False,
-                    "last_task_date": None,
-                    "current_task": None,
+                    "name": call.from_user.first_name or "Игрок", "score": 0, "zero": False,
+                    "quiz_done": False, "quiz_score": 0, "eliminated": False,
+                    "last_task_date": None, "current_task": None,
                 })
                 p["quiz_done"] = True
                 p["quiz_score"] = total_pts
@@ -951,16 +1008,12 @@ def on_callback(call):
                 title, desc = get_title(total_pts)
                 bot.answer_callback_query(call.id, feedback)
                 send_photo_safe(
-                    call.message.chat.id,
-                    task_image(f"quiz_result_{total_pts}"),
-                    caption=(
-                        f"🏁 <b>Тест пройден!</b>\n\n"
-                        f"Результат: <b>{total_pts}</b> баллов (макс {QUIZ_MAX})\n"
-                        f"Титул: <b>{title}</b>\n\n{desc}\n\n"
-                        f"🔥 Задания приходят каждый день в 09:00."
-                    ),
-                    reply_markup=main_menu_kb(),
-                    seed=f"qres{total_pts}",
+                    call.message.chat.id, task_image(f"quiz_result_{total_pts}"),
+                    caption=(f"🏁 <b>Тест пройден!</b>\n\n"
+                             f"Результат: <b>{total_pts}</b> баллов (макс {QUIZ_MAX})\n"
+                             f"Титул: <b>{title}</b>\n\n{desc}\n\n"
+                             f"🔥 Задания приходят каждый день в 09:00."),
+                    reply_markup=main_menu_kb(), seed=f"qres{total_pts}",
                 )
         return
 
@@ -987,11 +1040,8 @@ def on_callback(call):
             ct = p["current_task"]
         status_map = {"pending": "⏳ ожидает", "voting": "🗳 на голосовании",
                       "done": "✅ засчитано", "failed": "❌ провалено"}
-        caption = (
-            f"📅 <b>Задание на {ct['date']}</b>\n\n"
-            f"{html.escape(ct['task'])}\n\n"
-            f"Статус: {status_map.get(ct['status'], ct['status'])}"
-        )
+        caption = (f"📅 <b>Задание на {ct['date']}</b>\n\n{html.escape(ct['task'])}\n\n"
+                   f"Статус: {status_map.get(ct['status'], ct['status'])}")
         send_photo_safe(call.message.chat.id, ct["image"], caption=caption, seed=uid)
         return
 
