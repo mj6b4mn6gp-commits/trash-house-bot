@@ -38,7 +38,7 @@ PENDING_ACTIONS = set()
 BOT_ID = None
 BOT_USERNAME = None
 
-_RECENT_REPLIES = deque(maxlen=60)
+_RECENT_REPLIES = deque(maxlen=200)
 _REPLY_LOCK = threading.Lock()
 
 # ============ ТЕСТ НОВИЧКА (25 вопросов) ============
@@ -189,6 +189,13 @@ MEME_TAG_POOL = [
     "meme,internet,funny",
 ]
 
+RUSSIAN_MEME_SUBREDDITS = [
+    "Pikabu",
+    "KafkaFPS",
+    "ru_memes",
+    "russianmemes",
+]
+
 def task_image(seed):
     seed_s = str(seed)
     tag = TASK_IMG_TAGS.get(seed_s)
@@ -207,11 +214,40 @@ def meme_image_url(seed=None):
     lock = (zlib.crc32(s.encode()) % 9000) + 1
     return f"https://loremflickr.com/800/800/{tag}?lock={lock}"
 
+def fetch_russian_meme_url():
+    subs = list(RUSSIAN_MEME_SUBREDDITS)
+    random.shuffle(subs)
+    headers = {"User-Agent": "Mozilla/5.0 (compatible; TrashHouseBot/1.0)"}
+    for sub in subs:
+        try:
+            url = f"https://www.reddit.com/r/{sub}/hot.json?limit=40"
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            children = data.get("data", {}).get("children", [])
+            img_urls = []
+            for ch in children:
+                post = ch.get("data", {})
+                if post.get("over_18"):
+                    continue
+                u = post.get("url", "")
+                if u.lower().endswith((".jpg", ".jpeg", ".png")):
+                    img_urls.append(u)
+            if img_urls:
+                return random.choice(img_urls)
+        except Exception as e:
+            print(f"[REDDIT MEME {sub}] {e}")
+    return meme_image_url(random.random())
+
 # ============ МАТЕРШИННИК + ФИЛОСОФИЯ ============
 TRASH_WORDS = [
-    "сука", "блять", "пиздец", "уебище", "гандон", "мразота",
-    "давалка", "шалава", "грязнулька", "шлюха", "пидор",
+    "сука", "блять", "пиздец", "уебище", "уебище +10000", "гандон", "мразота",
+    "давалка", "шалава", "грязнулька", "шлюха", "пидор", "пидорасня",
     "ебень", "марамойка", "швабра", "пидорок", "униженный петух",
+    "долбоёб 80 уровня", "мудак конченый", "чепушила", "гнида подъездная",
+    "хуесос ебаный", "чмошник", "выблядок", "скотина ёбаная", "позор нации",
+    "животное безмозглое", "кусок дерьма", "ссанина", "мразь подзаборная",
+    "ебанат", "тупорылая хуйня", "блядина", "пиздабол", "сучара",
 ]
 
 FORECAST_PHRASES = [
@@ -225,6 +261,45 @@ FORECAST_PHRASES = [
     "финансово день нейтральный: не разбогатеешь, но и на дно не упадёшь, если сам не накосячишь.",
     "кто-то будет проверять твоё терпение на прочность. Не поддавайся, просто выдохни и иди дальше.",
     "день подходит для мелких дел, которые ты всё откладывал. Начни с самой простой — дальше пойдёт.",
+]
+
+FORECAST_MORNING = [
+    "утро будет сонным, нервным и максимально всратым, но без катастроф",
+    "с утра всё пойдёт по пизде с самых мелочей: носок, зарядка, автобус",
+    "утром лучше ни с кем не спорить, иначе день накроется медным тазом",
+    "утро начнётся с дикой суеты, но потом втянешься",
+    "с утра захочется всё послать нахуй и лечь обратно, но не поддавайся",
+    "проснёшься с ощущением, будто тебя переехал поезд — это база",
+    "утром кофе не спасёт, но хотя бы сделает тебя чуть менее злым",
+]
+
+FORECAST_AFTERNOON = [
+    "днём какой-то мудак попытается вынести тебе мозг",
+    "после обеда будет жёсткое искушение всё бросить и свалить в закат",
+    "днём может всплыть старая хуйня, о которой ты уже забыл",
+    "днём будет терпимо, если сам не полезешь на рожон",
+    "после обеда всё неожиданно сойдётся лучше, чем ты думал",
+    "в обед накатит лень такого масштаба, что даже двигаться будет влом",
+    "днём тебя либо обрадуют, либо конкретно взбесят — середины не будет",
+]
+
+FORECAST_EVENING = [
+    "вечером либо лавочка с пивом, либо диван и сериал — классика",
+    "вечером наконец-то отпустит, если не будешь гонять мысли по кругу",
+    "вечером стоит выдохнуть и забить болт на все дела",
+    "к вечеру станет заметно легче, проверено",
+    "вечером может нарисоваться кто-то из прошлого — думай башкой",
+    "вечером захочется движа, но в итоге скорее всего затупишь дома",
+    "к вечеру появятся силы, когда они уже нахуй не нужны",
+]
+
+FORECAST_NIGHT = [
+    "а ночью будешь тупить в телефон до трёх, хотя завтра вставать",
+    "ночью приснится лютая дичь, но утром забудешь",
+    "ночью лучше вырубиться пораньше, завтра это спасёт",
+    "к ночи накроет философским настроением — лучше просто спи",
+    "ночью в голову придёт гениальная мысль, которую ты к утру проебёшь",
+    "к ночи будет тихо, лениво и слегка похуй на всё",
 ]
 
 ADVICE_GENERAL = [
@@ -340,7 +415,7 @@ def pick_unique(candidates):
         _RECENT_REPLIES.append(choice)
     return choice
 
-def maybe_swear(text, chance=0.35):
+def maybe_swear(text, chance=0.55):
     low = text.lower()
     if any(w in low for w in TRASH_WORDS):
         return text
@@ -418,7 +493,7 @@ def generate_treshnyak_reply(text, addressed_name=""):
     candidates = []
     greetings = ["привет", "здарова", "хай", "ку", "доброе утро", "добрый день", "добрый вечер", "здорово"]
     how_are = ["как дела", "как ты", "че как", "чё как", "как жизнь", "как настроение", "как сам", "как сама", "чё происходит", "что происходит"]
-    fortune = ["как пройдет", "как пройдёт", "погадай", "гадание", "что меня ждет", "что меня ждёт", "прогноз на день", "как день", "что будет сегодня"]
+    fortune = ["как пройдет", "как пройдёт", "погадай", "гадание", "что меня ждет", "что меня ждёт", "прогноз на день", "как день", "что будет сегодня", "что ждет", "что ждёт"]
     money = ["деньги", "бабки", "зарплата", "долг", "кредит", "ставки", "крипта", "бабло", "зарплату"]
     work = ["работа", "учеба", "учёба", "сессия", "начальник", "шеф", "экзамен", "пара", "универ", "школа"]
     love = ["любовь", "отношения", "бывшая", "бывший", "девушка", "парень", "свидание", "секс", "разлюбил", "расстались"]
@@ -454,36 +529,13 @@ def generate_treshnyak_reply(text, addressed_name=""):
             f"По-разному бывает. Сегодня вот в норме. Ты лучше скажи, у тебя как?",
         ]
     elif any(w in q for w in fortune):
-        morning = pick_unique([
-            "утро будет сонным и нервным, но без катастроф",
-            "с утра всё пойдёт наперекосяк с мелочей",
-            "утром лучше не спорить ни с кем, себе дороже",
-            "утро начнётся с суеты, но ты быстро втянешься",
-            "с утра захочется всё отложить, но не поддавайся",
-        ])
-        afternoon = pick_unique([
-            "днём кто-то попытается вынести тебе мозг",
-            "после обеда будет искушение всё бросить",
-            "днём может всплыть старая тема, будь готов",
-            "днём будет нормально, если не полезешь на рожон",
-            "после обеда всё сойдётся лучше, чем ждёшь",
-        ])
-        evening = pick_unique([
-            "вечером либо лавочка, либо диван — выбирай сам",
-            "вечером отпустит, если не будешь тащить всё в себе",
-            "вечером стоит выдохнуть и не думать о делах",
-            "к вечеру будет легче, проверено",
-            "вечером может кто-то выйти на связь из прошлого",
-        ])
-        night = pick_unique([
-            "а ночью будешь тупить в телефон до последнего",
-            "ночью сон будет странный, но утром всё забудется",
-            "ночью лучше лечь пораньше, завтра пригодится",
-            "к ночи будет тихо и лениво",
-            "ночью может прийти мысль, которая всё расставит по местам",
-        ])
-        base = f"Слушай{name_suffix}, расклад такой: {morning}. {afternoon}. {evening}. {night}."
-        candidates.append(maybe_swear(base, 0.4))
+        morning = pick_unique(FORECAST_MORNING)
+        afternoon = pick_unique(FORECAST_AFTERNOON)
+        evening = pick_unique(FORECAST_EVENING)
+        night = pick_unique(FORECAST_NIGHT)
+        w = random.choice(TRASH_WORDS)
+        base = f"Слушай{name_suffix}, {w}, расклад такой: {morning}. {afternoon}. {evening}. {night}."
+        candidates.append(maybe_swear(base, 0.7))
     elif any(w in q for w in money):
         candidates += [
             f"С деньгами сейчас как в пословице: пришли — и сразу ушли{name_suffix}. Не строй иллюзий, но и панику не разводи.",
@@ -630,39 +682,12 @@ def generate_treshnyak_reply(text, addressed_name=""):
         philo_addon = pick_unique(PHILO_BYRONIC + PHILO_DEATH)
         reply = f"{reply} {philo_addon}"
     if "трешняк" in low or any(w in q for w in insult):
-        reply = maybe_swear(reply, 0.75)
+        reply = maybe_swear(reply, 0.85)
     else:
-        reply = maybe_swear(reply, 0.3)
+        reply = maybe_swear(reply, 0.5)
     return reply
 
-# ============ ВОПРОСЫ "КТО САМЫЙ..." ============
-WHO_IS_CATEGORIES = [
-    "тупой", "тупая", "тупое", "тупые", "умный", "умная", "умное", "умные",
-    "красивый", "красивая", "страшный", "страшная", "смешной", "смешная",
-    "богатый", "богатая", "бедный", "бедная", "жадный", "жадная",
-    "добрый", "добрая", "злой", "злая", "ленивый", "ленивая",
-    "работящий", "работящая", "пьяный", "пьяная", "трезвый", "трезвая",
-    "старый", "старая", "молодой", "молодая", "толстый", "толстая",
-    "худой", "худая", "высокий", "высокая", "низкий", "низкая",
-    "волосатый", "волосатая", "лысый", "лысая", "вонючий", "вонючая",
-    "чистый", "чистая", "грязный", "грязная", "модный", "модная",
-    "успешный", "успешная", "неудачник", "неудачница",
-    "везучий", "везучая", "невезучий", "невезучая",
-    "обжора", "голодный", "голодная", "сонный", "сонная",
-    "бодрый", "бодрая", "весёлый", "весёлая", "грустный", "грустная",
-    "оптимист", "пессимист", "сильный", "сильная", "слабый", "слабая",
-    "быстрый", "быстрая", "медленный", "медленная", "хитрый", "хитрая",
-    "честный", "честная", "щедрый", "щедрая", "скучный", "скучная",
-    "интересный", "интересная", "странный", "странная",
-    "нормальный", "нормальная", "главный", "главная",
-    "лидер", "лузер", "чемпион", "чемпионка",
-    "лучший", "лучшая", "худший", "худшая",
-    "любимый", "любимая",
-    "ебанутый", "ебанутая", "конченый", "конченная",
-    "отбитый", "отбитая", "тупорылый", "тупорылая",
-    "толстожопый", "толстожопая",
-]
-
+# ============ ВОПРОСЫ "КТО САМЫЙ..." (ЛЮБЫЕ ВАРИАЦИИ) ============
 WHO_IS_TEMPLATES = [
     "{name} — {w}, без вариантов!",
     "Да {name}, {w}, кто же ещё.",
@@ -674,14 +699,19 @@ WHO_IS_TEMPLATES = [
     "Ну конечно {name}, {w}!",
     "{name} — {w}, я так вижу.",
     "Даже не сомневайся: {name}, {w}.",
+    "Сто процентов это {name} — {w}, остальные нервно курят.",
+    "Очевидно, что {name} ({w}). Тут и гадать нечего.",
 ]
 
 def is_who_is_question(low):
     if "кто" not in low:
         return False
-    if not any(x in low for x in ("самый", "самая", "самое", "самые", "самого", "самую", "больше всех", "тут")):
-        return False
-    return any(cat in low for cat in WHO_IS_CATEGORIES)
+    triggers = (
+        "самый", "самая", "самое", "самые", "самого", "самую",
+        "больше всех", "чаще всех", "хуже всех", "лучше всех",
+        "тут", "из нас", "у нас", "главный", "главная",
+    )
+    return any(x in low for x in triggers)
 
 def answer_who_is_question(text, db, asker_uid):
     players = [(u, p) for u, p in db.get("players", {}).items() if not p.get("eliminated")]
@@ -693,15 +723,16 @@ def answer_who_is_question(text, db, asker_uid):
     u, p = random.choice(candidates)
     name = get_player_mention(p)
     w = random.choice(TRASH_WORDS)
-    if random.random() < 0.25:
+    if random.random() < 0.35:
         w2 = random.choice(TRASH_WORDS)
-        w = f"{w}, {w2}"
+        if w2 != w:
+            w = f"{w}, {w2}"
     return pick_unique([t.format(name=name, w=w) for t in WHO_IS_TEMPLATES])
 
 # ============ УТРЕННИЙ ПРОГНОЗ И ПЕРИОДИКА ============
 def generate_short_forecast():
     phrase = pick_unique(FORECAST_PHRASES)
-    if random.random() < 0.35:
+    if random.random() < 0.5:
         phrase += f" ({random.choice(TRASH_WORDS)})"
     return phrase
 
@@ -1252,7 +1283,7 @@ def cmd_start(message):
             "3. Каждый день в 09:00 приходит треш-задание с мрачной картинкой.\n"
             "4. Выполнил → шли фото/видео-пруф боту в личку → беседа голосует 👍/👎.\n"
             "5. Раз в неделю — голосование на вылет.\n\n"
-            "В беседе: «рейтинг» — рейтинг, «мем» — мем из фото беседы.\n"
+            "В беседе: «рейтинг» — рейтинг, «мем» — мем из интернета + фото беседы.\n"
             "Философия с матом: спроси про смысл жизни, Камю или Ницше."
         ),
         reply_markup=main_menu_kb(),
@@ -1378,7 +1409,7 @@ def do_restore(message):
     finally:
         PENDING_ACTIONS.discard(str(message.from_user.id))
 
-# ============ МЕМЫ С ГЕНЕРАЦИЕЙ ИЗ ВЛОЖЕНИЙ ============
+# ============ МЕМЫ: РУССКИЙ МЕМ ИЗ СЕТИ + ФОТО ИЗ БЕСЕДЫ ============
 def _load_font(size):
     paths = [
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
@@ -1441,6 +1472,65 @@ def make_meme_image(file_bytes, caption_text):
         print(f"[MEME PIL] {e}")
         return None
 
+def make_collage_meme(chat_photo_bytes, meme_bytes, caption_text=""):
+    if not PIL_AVAILABLE:
+        return None
+    try:
+        img_chat = Image.open(io.BytesIO(chat_photo_bytes)).convert("RGB")
+        img_meme = Image.open(io.BytesIO(meme_bytes)).convert("RGB")
+        horizontal = random.choice([True, False])
+        pad = 12
+
+        if horizontal:
+            target_h = 640
+            w1 = max(1, int(img_chat.width * (target_h / img_chat.height)))
+            w2 = max(1, int(img_meme.width * (target_h / img_meme.height)))
+            img_chat = img_chat.resize((w1, target_h))
+            img_meme = img_meme.resize((w2, target_h))
+            canvas_w = w1 + w2 + pad * 3
+            canvas_h = target_h + pad * 2
+            canvas = Image.new("RGB", (canvas_w, canvas_h), (0, 0, 0))
+            canvas.paste(img_chat, (pad, pad))
+            canvas.paste(img_meme, (pad * 2 + w1, pad))
+        else:
+            target_w = 800
+            h1 = max(1, int(img_chat.height * (target_w / img_chat.width)))
+            h2 = max(1, int(img_meme.height * (target_w / img_meme.width)))
+            img_chat = img_chat.resize((target_w, h1))
+            img_meme = img_meme.resize((target_w, h2))
+            canvas_w = target_w + pad * 2
+            canvas_h = h1 + h2 + pad * 3
+            canvas = Image.new("RGB", (canvas_w, canvas_h), (0, 0, 0))
+            canvas.paste(img_chat, (pad, pad))
+            canvas.paste(img_meme, (pad, pad * 2 + h1))
+
+        if caption_text:
+            draw = ImageDraw.Draw(canvas)
+            font_size = max(26, canvas.width // 18)
+            font = _load_font(font_size)
+            lines = _wrap_text(draw, caption_text.upper(), font, canvas.width - 40)
+            line_h = font_size + 8
+            bar_h = len(lines) * line_h + 26
+            new_canvas = Image.new("RGB", (canvas.width, canvas.height + bar_h), (0, 0, 0))
+            new_canvas.paste(canvas, (0, 0))
+            draw = ImageDraw.Draw(new_canvas)
+            y = canvas.height + 10
+            for line in lines:
+                bbox = draw.textbbox((0, 0), line, font=font)
+                w = bbox[2] - bbox[0]
+                x = (new_canvas.width - w) // 2
+                draw.text((x, y), line, font=font, fill=(255, 255, 255))
+                y += line_h
+            canvas = new_canvas
+
+        out = io.BytesIO()
+        canvas.save(out, format="JPEG", quality=88)
+        out.seek(0)
+        return out
+    except Exception as e:
+        print(f"[COLLAGE MEME] {e}")
+        return None
+
 def _download_telegram_file(file_id):
     try:
         fi = bot.get_file(file_id)
@@ -1479,6 +1569,24 @@ def send_meme(message, custom_caption=""):
         "Когда попросил «по-быстрому»",
     ]
     caption = custom_caption.strip() if custom_caption else pick_unique(caption_variants)
+
+    net_url = fetch_russian_meme_url()
+    meme_raw = _download_url(net_url)
+
+    # 1) Если есть фото из беседы и скачался мем из сети — делаем коллаж
+    if pool and meme_raw and PIL_AVAILABLE:
+        file_id = random.choice(pool[-30:])
+        chat_raw = _download_telegram_file(file_id)
+        if chat_raw:
+            collage = make_collage_meme(chat_raw, meme_raw, caption)
+            if collage:
+                try:
+                    bot.send_photo(message.chat.id, collage, caption=html.escape(caption))
+                    return
+                except Exception as e:
+                    print(f"[MEME COLLAGE SEND] {e}")
+
+    # 2) Если только фото из беседы
     if pool:
         file_id = random.choice(pool[-30:])
         raw = _download_telegram_file(file_id)
@@ -1495,10 +1603,10 @@ def send_meme(message, custom_caption=""):
             return
         except Exception as e:
             print(f"[MEME CACHE] {e}")
-    url = meme_image_url(message.id)
-    raw = _download_url(url)
-    if raw and PIL_AVAILABLE:
-        img_io = make_meme_image(raw, caption)
+
+    # 3) Если только мем из интернета
+    if meme_raw and PIL_AVAILABLE:
+        img_io = make_meme_image(meme_raw, caption)
         if img_io:
             try:
                 bot.send_photo(message.chat.id, img_io, caption=html.escape(caption))
@@ -1506,7 +1614,7 @@ def send_meme(message, custom_caption=""):
             except Exception as e:
                 print(f"[MEME NET SEND] {e}")
     try:
-        bot.send_photo(message.chat.id, url, caption=html.escape(caption))
+        bot.send_photo(message.chat.id, net_url, caption=html.escape(caption))
     except Exception:
         bot.send_message(message.chat.id, html.escape(caption))
 
