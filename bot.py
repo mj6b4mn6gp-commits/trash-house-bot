@@ -3,42 +3,53 @@ import json
 import os
 import random
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import telebot
+from telebot import types
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 if not BOT_TOKEN:
     raise RuntimeError("BOT_TOKEN is not set in environment variables")
 
+# Опционально: укажи свой Telegram ID через запятую в ADMIN_IDS на Render,
+# например "123456789". Если пусто — управлять раундами сможет любой в чате.
+ADMIN_IDS = {
+    x.strip()
+    for x in os.environ.get("ADMIN_IDS", "").split(",")
+    if x.strip()
+}
+
 DB_FILE = "db.json"
 DB_LOCK = threading.Lock()
+WEEK_SECONDS = 7 * 24 * 60 * 60
+
+# Замени на свои вопросы: (вопрос, [вариант1, вариант2, вариант3], индекс_верного, баллы)
+ONBOARDING_QUIZ = [
+    ("Вопрос 1 (замени на свой): главное правило хаты?", ["Не палиться", "Спать днём", "Забыть пароль"], 0, 5),
+    ("Вопрос 2 (замени на свой): что делать при споре?", ["Голосовать", "Ливать", "Молчать"], 0, 5),
+    ("Вопрос 3 (замени на свой): за что дают бонус?", ["За актив", "За опоздание", "За тишину"], 0, 5),
+]
 
 TASKS = [
     "Видео-допрос: оправдай свой самый кринжовый поступок.",
     "Секретный кадр с хаты без постановки и фильтров.",
     "Голосовой наезд на лидера рейтинга.",
     "Признайся в одном непопулярном мнении про компанию.",
-    "Кинь самый проклятый стикер в ответ на прошлое сообщение.",
-]
-
-QUIZ_QUESTIONS = [
-    ("Сколько баллов дают за стандартный бонус?", ["1", "3", "5"], 0),
-    ("Как безопаснее всего сохранять JSON, чтобы не побился?", ["Через временный файл", "Сначала удалить старый", "Без блокировок"], 0),
-    ("Какая команда показывает таблицу лидеров?", ["/rating", "/ban", "/restart"], 0),
 ]
 
 DEFAULT_DB = {
-    "players": {},
-    "votes": {},
-    "quiz_sessions": {},
+    "players": {},       # uid -> {name, username, score, zero, quiz_done, quiz_score}
+    "quiz_progress": {}, # uid -> {index, score}
+    "chats": {},         # chat_id -> {roster_locked, vote: {active, ends_at, topic, ballots}}
 }
 
 
 def save_db(data: dict) -> None:
-    tmp_file = f"{DB_FILE}.tmp"
-    with open(tmp_file, "w", encoding="utf-8") as f:
+    tmp = f"{DB_FILE}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(tmp_file, DB_FILE)
+    os.replace(tmp, DB_FILE)
 
 
 def load_db() -> dict:
@@ -53,10 +64,14 @@ def load_db() -> dict:
     return data
 
 
-def level_name(player: dict) -> str:
-    if player.get("zero"):
+def is_admin(user_id: int) -> bool:
+    return not ADMIN_IDS or str(user_id) in ADMIN_IDS
+
+
+def level_name(p: dict) -> str:
+    if p.get("zero"):
         return "Нулевой уровень"
-    score = player.get("score", 0)
+    score = p.get("score", 0)
     if score >= 35:
         return "Бюджет"
     if score >= 25:
@@ -66,19 +81,91 @@ def level_name(player: dict) -> str:
     return "Отчислен"
 
 
-def rating_text(db: dict) -> str:
+def main_menu_kb() -> types.InlineKeyboardMarkup:
+    kb = types.InlineKeyboardMarkup(row_width=2)
+    kb.add(
+        types.InlineKeyboardButton("Вписать/сменить имя", callback_data="menu:name"),
+        types.InlineKeyboardButton("Тест новичка", callback_data="menu:quiz"),
+        types.InlineKeyboardButton("Рейтинг", callback_data="menu:rating"),
+        types.InlineKeyboardButton("Задание", callback_data="menu:task"),
+        types.InlineKeyboardButton("Голосование", callback_data="menu:vote_panel"),
+        types.InlineKeyboardButton("Старт недели (админ)", callback_data="menu:lock_week"),
+    )
+    return kb
+
+
+def format_rating(db: dict) -> str:
     players = db.get("players", {})
     if not players:
-        return "<b>РЕЙТИНГ ТРЭШ-ХАУСА</b>\nПока никого нет. Жми /join"
+        return "<b>ТрЕшХаУс</b>\nПока никого нет. Нажми «Вписать/сменить имя»."
     ordered = sorted(
         players.items(),
         key=lambda kv: (int(bool(kv[1].get("zero"))), -float(kv[1].get("score", 0))),
     )
     lines = ["<b>РЕЙТИНГ ТРЭШ-ХАУСА</b>"]
-    for idx, (_, p) in enumerate(ordered, start=1):
-        name = html.escape(str(p.get("name", "Игрок")))
-        score = p.get("score", 0)
-        lines.append(f"{idx}. {name} — <b>{score}</b> балл. ({level_name(p)})")
+    for i, (_, p) in enumerate(ordered, start=1):
+        status = "тест пройден" if p.get("quiz_done") else "ждёт тест"
+        lines.append(
+            f"{i}. <b>{html.escape(p.get('name', 'Игрок'))}</b> — "
+            f"{p.get('score', 0)} балл. ({level_name(p)}, {status})"
+        )
+    return "\n".join(lines)
+
+
+def start_vote_for_chat(db: dict, chat_id: str) -> tuple[bool, str]:
+    chat = db["chats"].setdefault(chat_id, {"roster_locked": True, "vote": None})
+    players = db.get("players", {})
+    if len(players) < 2:
+        return False, "Нужно минимум 2 игрока, чтобы запустить голосование."
+    now = int(time.time())
+    chat["roster_locked"] = True
+    chat["vote"] = {
+        "active": True,
+        "started_at": now,
+        "ends_at": now + WEEK_SECONDS,
+        "topic": "Еженедельное голосование на вылет",
+        "ballots": {},  # voter_uid -> target_uid
+    }
+    return True, "Еженедельное голосование открыто на 7 дней!"
+
+
+def vote_kb(db: dict, chat_id: str) -> types.InlineKeyboardMarkup:
+    kb = types.InlineKeyboardMarkup(row_width=1)
+    players = db.get("players", {})
+    for uid, p in players.items():
+        kb.add(
+            types.InlineKeyboardButton(
+                f"Голос за: {p.get('name', 'Игрок')}",
+                callback_data=f"cast:{chat_id}:{uid}",
+            )
+        )
+    kb.add(
+        types.InlineKeyboardButton("Итоги", callback_data=f"vresult:{chat_id}"),
+        types.InlineKeyboardButton("Закрыть раунд", callback_data=f"vclose:{chat_id}"),
+    )
+    return kb
+
+
+def format_vote_results(db: dict, chat_id: str) -> str:
+    chat = db.get("chats", {}).get(chat_id) or {}
+    vote = chat.get("vote")
+    if not vote:
+        return "Голосований пока не было."
+    players = db.get("players", {})
+    counts = {}
+    for target_uid in vote.get("ballots", {}).values():
+        counts[target_uid] = counts.get(target_uid, 0) + 1
+    lines = [
+        f"<b>{html.escape(vote.get('topic', 'Голосование'))}</b>",
+        f"Статус: {'идёт' if vote.get('active') else 'завершено'}",
+        f"Голосов подано: {len(vote.get('ballots', {}))}",
+    ]
+    if not counts:
+        lines.append("Пока никто не проголосовал.")
+    else:
+        for uid, cnt in sorted(counts.items(), key=lambda kv: -kv[1]):
+            name = players.get(uid, {}).get("name", uid)
+            lines.append(f"• {html.escape(name)}: {cnt}")
     return "\n".join(lines)
 
 
@@ -101,169 +188,227 @@ def start_health_server() -> None:
 bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML")
 
 
-@bot.message_handler(commands=["start", "help"])
-def cmd_start(message):
-    bot.reply_to(
-        message,
-        "<b>Бот ТрЕшХаУс на связи.</b>\n"
-        "/join — войти в игру\n"
-        "/rating — рейтинг\n"
-        "/points имя +3 — начислить или снять баллы\n"
-        "/tasks — случайное задание\n"
-        "/quiz — мини-квиз\n"
-        "/vote Тема — запустить голосование\n"
-        "/votes_result — итоги голосования",
+def send_quiz_question(chat_id: int, uid: str, q_idx: int) -> None:
+    question, options, _, _ = ONBOARDING_QUIZ[q_idx]
+    kb = types.InlineKeyboardMarkup(row_width=1)
+    for i, opt in enumerate(options):
+        kb.add(types.InlineKeyboardButton(opt, callback_data=f"qans:{uid}:{q_idx}:{i}"))
+    bot.send_message(
+        chat_id,
+        f"<b>Входной тест ({q_idx + 1}/{len(ONBOARDING_QUIZ)})</b>\n{html.escape(question)}",
+        reply_markup=kb,
     )
 
 
-@bot.message_handler(commands=["join"])
-def cmd_join(message):
-    uid = str(message.from_user.id)
-    raw_name = message.from_user.first_name or message.from_user.username or "Игрок"
-    with DB_LOCK:
-        db = load_db()
-        db["players"].setdefault(uid, {"name": raw_name, "score": 0, "zero": False})
-        db["players"][uid]["name"] = raw_name
-        save_db(db)
-    bot.reply_to(message, f"{html.escape(raw_name)} в игре.")
+@bot.message_handler(commands=["start", "game", "menu"])
+def cmd_start(message):
+    bot.send_message(
+        message.chat.id,
+        "<b>Мини-игра ТрЕшХаУс</b>\n"
+        "1. Впиши своё имя.\n"
+        "2. Пройди тест (обязательно для новых игроков).\n"
+        "3. После сбора состава запускается голосование раз в неделю.",
+        reply_markup=main_menu_kb(),
+    )
 
 
-@bot.message_handler(commands=["rating"])
-def cmd_rating(message):
-    with DB_LOCK:
-        db = load_db()
-    bot.reply_to(message, rating_text(db))
+def prompt_for_name(chat_id: int, user_id: int) -> None:
+    msg = bot.send_message(
+        chat_id,
+        "Напиши в ответ своё имя (как показывать тебя в игре и рейтинге):",
+    )
+    bot.register_next_step_handler(msg, save_player_name, str(user_id))
 
 
-@bot.message_handler(commands=["tasks"])
-def cmd_tasks(message):
-    bot.reply_to(message, f"Задание: <b>{html.escape(random.choice(TASKS))}</b>")
-
-
-@bot.message_handler(commands=["points"])
-def cmd_points(message):
-    parts = message.text.split()
-    if len(parts) < 3:
-        bot.reply_to(message, "Формат: /points имя +3 (или -2)")
+def save_player_name(message, uid: str) -> None:
+    if str(message.from_user.id) != uid:
         return
-    target = parts[1].lstrip("@").lower()
-    try:
-        delta = float(parts[2].replace(",", "."))
-    except ValueError:
-        bot.reply_to(message, "Баллы должны быть числом, например +3 или -2.")
+    name = (message.text or "").strip()[:40]
+    if not name or name.startswith("/"):
+        bot.reply_to(message, "Имя не должно быть пустым или начинаться с /. Нажми кнопку ещё раз.", reply_markup=main_menu_kb())
         return
-
     with DB_LOCK:
         db = load_db()
-        matched_uid = None
-        for uid, p in db["players"].items():
-            if p.get("name", "").lower() == target or uid == target:
-                matched_uid = uid
-                break
-        if not matched_uid:
-            matched_uid = f"name:{target}"
-            db["players"][matched_uid] = {"name": target, "score": 0, "zero": False}
-        db["players"][matched_uid]["score"] = db["players"][matched_uid].get("score", 0) + delta
-        new_score = db["players"][matched_uid]["score"]
-        save_db(db)
-
-    bot.reply_to(message, f"{html.escape(target)}: <b>{new_score}</b> балл. ({delta:+g})")
-
-
-@bot.message_handler(commands=["quiz"])
-def cmd_quiz(message):
-    uid = str(message.from_user.id)
-    q_idx = random.randrange(len(QUIZ_QUESTIONS))
-    question, options, _ = QUIZ_QUESTIONS[q_idx]
-    with DB_LOCK:
-        db = load_db()
-        db["quiz_sessions"][uid] = {"q_idx": q_idx}
-        save_db(db)
-    opts_text = "\n".join(f"{i + 1}. {html.escape(opt)}" for i, opt in enumerate(options))
-    bot.reply_to(message, f"<b>Квиз:</b> {html.escape(question)}\n{opts_text}\nОтветь: /answer 1, 2 или 3.")
-
-
-@bot.message_handler(commands=["answer"])
-def cmd_answer(message):
-    uid = str(message.from_user.id)
-    parts = message.text.split()
-    if len(parts) < 2 or not parts[1].isdigit():
-        bot.reply_to(message, "Формат: /answer 1")
-        return
-    choice = int(parts[1]) - 1
-    with DB_LOCK:
-        db = load_db()
-        session = db["quiz_sessions"].pop(uid, None)
-        if not session:
-            bot.reply_to(message, "Нет активного квиза. Сначала напиши /quiz.")
-            return
-        _, _, correct_idx = QUIZ_QUESTIONS[session["q_idx"]]
-        db["players"].setdefault(
+        player = db["players"].setdefault(
             uid,
             {
-                "name": message.from_user.first_name or "Игрок",
+                "name": name,
+                "username": message.from_user.username or "",
                 "score": 0,
                 "zero": False,
+                "quiz_done": False,
+                "quiz_score": 0,
             },
         )
-        if choice == correct_idx:
-            db["players"][uid]["score"] += 2
-            reply = "Верно! +2 балла."
-        else:
-            reply = f"Мимо. Правильный вариант: {correct_idx + 1}."
+        player["name"] = name
+        player["username"] = message.from_user.username or ""
+        locked = any(c.get("roster_locked") for c in db["chats"].values())
         save_db(db)
-    bot.reply_to(message, reply)
+
+    extra = " Состав уже стартовал — пройди тест новичка, чтобы закрепиться." if locked and not player.get("quiz_done") else ""
+    bot.reply_to(
+        message,
+        f"Записал тебя как <b>{html.escape(name)}</b>.{extra}",
+        reply_markup=main_menu_kb(),
+    )
 
 
-@bot.message_handler(commands=["vote"])
-def cmd_vote(message):
-    chat_id = str(message.chat.id)
-    topic = message.text.partition(" ")[2].strip() or "Голосование на вылет"
-    with DB_LOCK:
-        db = load_db()
-        db["votes"][chat_id] = {"topic": topic, "ballots": {}}
-        save_db(db)
-    bot.reply_to(message, f"Голосование открыто: <b>{html.escape(topic)}</b>\nГолосуй: /cast Вариант")
+@bot.callback_query_handler(func=lambda call: True)
+def on_callback(call):
+    data = call.data or ""
+    uid = str(call.from_user.id)
+    chat_id = str(call.message.chat.id)
 
-
-@bot.message_handler(commands=["cast"])
-def cmd_cast(message):
-    chat_id = str(message.chat.id)
-    uid = str(message.from_user.id)
-    option = message.text.partition(" ")[2].strip()
-    if not option:
-        bot.reply_to(message, "Формат: /cast Вариант")
+    if data == "menu:name":
+        bot.answer_callback_query(call.id)
+        prompt_for_name(call.message.chat.id, call.from_user.id)
         return
-    with DB_LOCK:
-        db = load_db()
-        vote = db["votes"].get(chat_id)
-        if not vote:
-            bot.reply_to(message, "Здесь нет активного голосования. Сначала /vote.")
+
+    if data == "menu:quiz":
+        with DB_LOCK:
+            db = load_db()
+            if uid not in db["players"]:
+                bot.answer_callback_query(call.id, "Сначала впиши имя", show_alert=True)
+                prompt_for_name(call.message.chat.id, call.from_user.id)
+                return
+            db["quiz_progress"][uid] = {"index": 0, "score": 0}
+            save_db(db)
+        bot.answer_callback_query(call.id)
+        send_quiz_question(call.message.chat.id, uid, 0)
+        return
+
+    if data.startswith("qans:"):
+        _, target_uid, q_idx_s, choice_s = data.split(":")
+        if uid != target_uid:
+            bot.answer_callback_query(call.id, "Это тест другого игрока", show_alert=True)
             return
-        vote["ballots"][uid] = option
-        save_db(db)
-    bot.reply_to(message, f"Голос засчитан за <b>{html.escape(option)}</b>.")
+        q_idx = int(q_idx_s)
+        choice = int(choice_s)
+        _, _, correct_idx, pts = ONBOARDING_QUIZ[q_idx]
 
+        with DB_LOCK:
+            db = load_db()
+            prog = db["quiz_progress"].get(uid)
+            if not prog or prog["index"] != q_idx:
+                bot.answer_callback_query(call.id, "Вопрос уже закрыт")
+                return
+            if choice == correct_idx:
+                prog["score"] += pts
+                feedback = f"Верно (+{pts})"
+            else:
+                feedback = "Мимо"
+            prog["index"] += 1
+            next_idx = prog["index"]
 
-@bot.message_handler(commands=["votes_result"])
-def cmd_votes_result(message):
-    chat_id = str(message.chat.id)
-    with DB_LOCK:
-        db = load_db()
-        vote = db["votes"].get(chat_id)
-    if not vote:
-        bot.reply_to(message, "Для этого чата пока нет голосований.")
+            if next_idx < len(ONBOARDING_QUIZ):
+                save_db(db)
+                bot.answer_callback_query(call.id, feedback)
+                send_quiz_question(call.message.chat.id, uid, next_idx)
+            else:
+                total_pts = prog.pop("score")
+                db["quiz_progress"].pop(uid, None)
+                p = db["players"].setdefault(
+                    uid,
+                    {"name": call.from_user.first_name or "Игрок", "score": 0, "zero": False},
+                )
+                p["quiz_done"] = True
+                p["quiz_score"] = total_pts
+                p["score"] = p.get("score", 0) + total_pts
+                save_db(db)
+                bot.answer_callback_query(call.id, feedback)
+                bot.send_message(
+                    call.message.chat.id,
+                    f"Тест завершён! Начислено <b>+{total_pts}</b> балл. Итого: <b>{p['score']}</b>.",
+                    reply_markup=main_menu_kb(),
+                )
         return
-    counts = {}
-    for opt in vote["ballots"].values():
-        counts[opt] = counts.get(opt, 0) + 1
-    if not counts:
-        bot.reply_to(message, f"<b>{html.escape(vote['topic'])}</b>: голосов пока нет.")
+
+    if data == "menu:rating":
+        with DB_LOCK:
+            db = load_db()
+        bot.answer_callback_query(call.id)
+        bot.send_message(call.message.chat.id, format_rating(db), reply_markup=main_menu_kb())
         return
-    lines = [f"<b>Итоги: {html.escape(vote['topic'])}</b>"]
-    for opt, cnt in sorted(counts.items(), key=lambda kv: -kv[1]):
-        lines.append(f"• {html.escape(opt)}: {cnt}")
-    bot.reply_to(message, "\n".join(lines))
+
+    if data == "menu:task":
+        bot.answer_callback_query(call.id)
+        bot.send_message(
+            call.message.chat.id,
+            f"Задание: <b>{html.escape(random.choice(TASKS))}</b>",
+            reply_markup=main_menu_kb(),
+        )
+        return
+
+    if data == "menu:lock_week":
+        if not is_admin(call.from_user.id):
+            bot.answer_callback_query(call.id, "Только для админа", show_alert=True)
+            return
+        with DB_LOCK:
+            db = load_db()
+            ok, text = start_vote_for_chat(db, chat_id)
+            save_db(db)
+            kb = vote_kb(db, chat_id) if ok else main_menu_kb()
+        bot.answer_callback_query(call.id)
+        bot.send_message(call.message.chat.id, text, reply_markup=kb)
+        return
+
+    if data == "menu:vote_panel":
+        with DB_LOCK:
+            db = load_db()
+            chat = db["chats"].get(chat_id) or {}
+            vote = chat.get("vote")
+            if not vote or not vote.get("active"):
+                bot.answer_callback_query(call.id, "Сейчас нет активного голосования", show_alert=True)
+                return
+            kb = vote_kb(db, chat_id)
+        bot.answer_callback_query(call.id)
+        bot.send_message(call.message.chat.id, "Выбери участника для голосования:", reply_markup=kb)
+        return
+
+    if data.startswith("cast:"):
+        _, v_chat_id, target_uid = data.split(":")
+        with DB_LOCK:
+            db = load_db()
+            chat = db["chats"].get(v_chat_id) or {}
+            vote = chat.get("vote")
+            if not vote or not vote.get("active"):
+                bot.answer_callback_query(call.id, "Голосование закрыто", show_alert=True)
+                return
+            if int(time.time()) >= vote.get("ends_at", 0):
+                vote["active"] = False
+                save_db(db)
+                bot.answer_callback_query(call.id, "Неделя прошла, голосование закрыто", show_alert=True)
+                return
+            vote["ballots"][uid] = target_uid
+            target_name = db["players"].get(target_uid, {}).get("name", "Игрок")
+            save_db(db)
+        bot.answer_callback_query(call.id, f"Голос за {target_name} учтён")
+        return
+
+    if data.startswith("vresult:"):
+        _, v_chat_id = data.split(":")
+        with DB_LOCK:
+            db = load_db()
+            text = format_vote_results(db, v_chat_id)
+        bot.answer_callback_query(call.id)
+        bot.send_message(call.message.chat.id, text)
+        return
+
+    if data.startswith("vclose:"):
+        if not is_admin(call.from_user.id):
+            bot.answer_callback_query(call.id, "Только для админа", show_alert=True)
+            return
+        _, v_chat_id = data.split(":")
+        with DB_LOCK:
+            db = load_db()
+            vote = (db["chats"].get(v_chat_id) or {}).get("vote")
+            if vote:
+                vote["active"] = False
+                save_db(db)
+            text = format_vote_results(db, v_chat_id)
+        bot.answer_callback_query(call.id, "Раунд закрыт")
+        bot.send_message(call.message.chat.id, text, reply_markup=main_menu_kb())
+        return
 
 
 if __name__ == "__main__":
