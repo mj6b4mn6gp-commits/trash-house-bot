@@ -38,7 +38,7 @@ PENDING_ACTIONS = set()
 BOT_ID = None
 BOT_USERNAME = None
 
-_RECENT_REPLIES = deque(maxlen=200)
+_RECENT_REPLIES = deque(maxlen=250)
 _REPLY_LOCK = threading.Lock()
 
 # ============ ТЕСТ НОВИЧКА (25 вопросов) ============
@@ -189,12 +189,7 @@ MEME_TAG_POOL = [
     "meme,internet,funny",
 ]
 
-RUSSIAN_MEME_SUBREDDITS = [
-    "Pikabu",
-    "KafkaFPS",
-    "ru_memes",
-    "russianmemes",
-]
+IMGFLIP_CACHE = {"ts": 0, "urls": []}
 
 def task_image(seed):
     seed_s = str(seed)
@@ -214,32 +209,7 @@ def meme_image_url(seed=None):
     lock = (zlib.crc32(s.encode()) % 9000) + 1
     return f"https://loremflickr.com/800/800/{tag}?lock={lock}"
 
-def fetch_russian_meme_url():
-    subs = list(RUSSIAN_MEME_SUBREDDITS)
-    random.shuffle(subs)
-    headers = {"User-Agent": "Mozilla/5.0 (compatible; TrashHouseBot/1.0)"}
-    for sub in subs:
-        try:
-            url = f"https://www.reddit.com/r/{sub}/hot.json?limit=40"
-            req = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            children = data.get("data", {}).get("children", [])
-            img_urls = []
-            for ch in children:
-                post = ch.get("data", {})
-                if post.get("over_18"):
-                    continue
-                u = post.get("url", "")
-                if u.lower().endswith((".jpg", ".jpeg", ".png")):
-                    img_urls.append(u)
-            if img_urls:
-                return random.choice(img_urls)
-        except Exception as e:
-            print(f"[REDDIT MEME {sub}] {e}")
-    return meme_image_url(random.random())
-
-# ============ МАТЕРШИННИК + ФИЛОСОФИЯ ============
+# ============ МАТЕРШИННИК + ВАРИАЦИИ ============
 TRASH_WORDS = [
     "сука", "блять", "пиздец", "уебище", "уебище +10000", "гандон", "мразота",
     "давалка", "шалава", "грязнулька", "шлюха", "пидор", "пидорасня",
@@ -248,6 +218,22 @@ TRASH_WORDS = [
     "хуесос ебаный", "чмошник", "выблядок", "скотина ёбаная", "позор нации",
     "животное безмозглое", "кусок дерьма", "ссанина", "мразь подзаборная",
     "ебанат", "тупорылая хуйня", "блядина", "пиздабол", "сучара",
+    "уебище просроченное", "пидорасня в сборе", "хуеплёт дипломированный",
+    "кончелыга", "обиженка с раёна", "обсос", "чучело гороховое",
+    "дегенерат в кубе", "залупа конская", "ебанько", "хуйло болотноe",
+    "помойный крыс", "блядский цирк", "хуета на палке", "ебучий случай",
+]
+
+INTROS_SWEAR = [
+    "Слышь,", "Ну чё,", "Эй,", "Бля,", "Послушай сюда,", "Внимание,",
+    "Опять вылез,", "Короче,", "Да пошёл ты,", "Ага, щас,", "Ну здрасьте,",
+    "О, явился,", "Так, на связи,", "Без лишних соплей,", "Смотри сюда,",
+]
+
+OUTROS_SWEAR = [
+    "и не спорь.", "факт железный.", "точка.", "такие дела.",
+    "можешь поплакать.", "не благодари.", "выдыхай.", "иди проспись.",
+    "проверено на людях.", "вопросов больше нет.", "записал в блокнот.",
 ]
 
 FORECAST_PHRASES = [
@@ -271,6 +257,9 @@ FORECAST_MORNING = [
     "с утра захочется всё послать нахуй и лечь обратно, но не поддавайся",
     "проснёшься с ощущением, будто тебя переехал поезд — это база",
     "утром кофе не спасёт, но хотя бы сделает тебя чуть менее злым",
+    "с утра будильник будет звучать как личное оскорбление",
+    "утро выдастся таким мутным, что ты забудешь, зачем вообще открыл глаза",
+    "утро начнётся с попытки найти хоть одну рабочую извилину",
 ]
 
 FORECAST_AFTERNOON = [
@@ -281,6 +270,9 @@ FORECAST_AFTERNOON = [
     "после обеда всё неожиданно сойдётся лучше, чем ты думал",
     "в обед накатит лень такого масштаба, что даже двигаться будет влом",
     "днём тебя либо обрадуют, либо конкретно взбесят — середины не будет",
+    "днём придётся делать вид, что ты всё понимаешь, хотя внутри полный ноль",
+    "после обеда накроет экзистенциальный тупняк прямо посреди дела",
+    "днём кто-то сгенерит гениальную идею, и расхлёбывать её будешь ты",
 ]
 
 FORECAST_EVENING = [
@@ -291,6 +283,8 @@ FORECAST_EVENING = [
     "вечером может нарисоваться кто-то из прошлого — думай башкой",
     "вечером захочется движа, но в итоге скорее всего затупишь дома",
     "к вечеру появятся силы, когда они уже нахуй не нужны",
+    "вечером всплывёт счётчик совести за весь прожитый день",
+    "вечером есть шанс поржать до слёз над полной хуйнёй",
 ]
 
 FORECAST_NIGHT = [
@@ -300,6 +294,8 @@ FORECAST_NIGHT = [
     "к ночи накроет философским настроением — лучше просто спи",
     "ночью в голову придёт гениальная мысль, которую ты к утру проебёшь",
     "к ночи будет тихо, лениво и слегка похуй на всё",
+    "ночью холодильник станет твоим главным собеседником",
+    "к ночи захочется поменять всю жизнь, но утром ты передумаешь",
 ]
 
 ADVICE_GENERAL = [
@@ -313,6 +309,8 @@ ADVICE_GENERAL = [
     "Не надо спасать всех вокруг. Сначала разберись со своим багажом, потом уже геройствуй.",
     "Ты слишком много думаешь о том, что скажут другие. Им, честно говоря, всё равно.",
     "Лучше один раз сказать прямо, чем десять раз намёками. Меньше каши — больше ясности.",
+    "Если план не работает — меняй план, а не бейся башкой в ту же стену.",
+    "Не открывай лишние вкладки — ни в браузере, ни в голове.",
 ]
 
 # ============ ФИЛОСОФИЯ ============
@@ -415,14 +413,17 @@ def pick_unique(candidates):
         _RECENT_REPLIES.append(choice)
     return choice
 
-def maybe_swear(text, chance=0.55):
+def maybe_swear(text, chance=0.65):
     low = text.lower()
-    if any(w in low for w in TRASH_WORDS):
-        return text
-    if random.random() < chance:
+    out = text
+    if random.random() < 0.35:
+        out = f"{random.choice(INTROS_SWEAR)} {out[0].lower() + out[1:]}" if out else out
+    if not any(w in low for w in TRASH_WORDS) and random.random() < chance:
         w = random.choice(TRASH_WORDS)
-        return f"{text} {w}."
-    return text
+        out = f"{out} {w}."
+    if random.random() < 0.25:
+        out = f"{out} {random.choice(OUTROS_SWEAR)}"
+    return out.strip()
 
 def _norm(text):
     return re.sub(r"\s+", " ", (text or "").strip().lower())
@@ -519,6 +520,8 @@ def generate_treshnyak_reply(text, addressed_name=""):
             f"Привет{name_suffix}. Располагайся, тут не кусаются. Ну, почти.",
             f"Здорово{name_suffix}. Что-то давно тебя не было видно, думал уже пропал куда-то.",
             f"Хай{name_suffix}. Ну чё, с чем пришёл?",
+            f"Опять ты{name_suffix}? Ну заходи, чё уж там.",
+            f"Приветствую, {random.choice(TRASH_WORDS)}{name_suffix}. Выкладывай.",
         ]
     elif any(w in q for w in how_are):
         candidates += [
@@ -527,6 +530,8 @@ def generate_treshnyak_reply(text, addressed_name=""):
             f"Живой, не жалуюсь. Хотя иногда кажется, что вы тут меня с ума сведёте. У тебя чё по настроению?",
             f"Да всё путём{name_suffix}. Ничего святого, кроме спокойствия. А у тебя как дела?",
             f"По-разному бывает. Сегодня вот в норме. Ты лучше скажи, у тебя как?",
+            f"На троечку с плюсом, как и вся эта хата{name_suffix}.",
+            f"Держусь на честном слове и мате{name_suffix}. Сам как?",
         ]
     elif any(w in q for w in fortune):
         morning = pick_unique(FORECAST_MORNING)
@@ -534,8 +539,15 @@ def generate_treshnyak_reply(text, addressed_name=""):
         evening = pick_unique(FORECAST_EVENING)
         night = pick_unique(FORECAST_NIGHT)
         w = random.choice(TRASH_WORDS)
-        base = f"Слушай{name_suffix}, {w}, расклад такой: {morning}. {afternoon}. {evening}. {night}."
-        candidates.append(maybe_swear(base, 0.7))
+        starters = [
+            f"Слушай{name_suffix}, {w}, расклад такой:",
+            f"Карты легли хуёво{name_suffix}, {w}:",
+            f"Хрустальный шар выдал следующее{name_suffix} ({w}):",
+            f"Таро на падике говорят{name_suffix}, {w}:",
+            f"Короче, {w}{name_suffix}, прогноз без прикрас:",
+        ]
+        base = f"{random.choice(starters)} {morning}. {afternoon}. {evening}. {night}."
+        candidates.append(maybe_swear(base, 0.75))
     elif any(w in q for w in money):
         candidates += [
             f"С деньгами сейчас как в пословице: пришли — и сразу ушли{name_suffix}. Не строй иллюзий, но и панику не разводи.",
@@ -543,6 +555,7 @@ def generate_treshnyak_reply(text, addressed_name=""):
             f"Деньги — тема больная. Лучше распиши, куда уходит, и сразу станет понятнее{name_suffix}.",
             f"Если речь про долги — не откладывай в долгий ящик, чем дольше тянешь, тем хуже{name_suffix}.",
             f"Про ставки и крипту скажу так: хочешь проиграть — вперёд, только потом не ной{name_suffix}.",
+            f"Баланс на нуле — это не бедность, это стиль жизни в ТрЕшХаУсЕ{name_suffix}.",
         ]
     elif any(w in q for w in work):
         candidates += [
@@ -621,6 +634,7 @@ def generate_treshnyak_reply(text, addressed_name=""):
             f"Ты, конечно, красавчик, но давай без этого{name_suffix}.",
             f"Сам такой. Я вообще тут самый адекватный, честное слово.",
             f"Ладно, засчитано{name_suffix}. Но имей совесть, я тебе ещё прогнозы выдаю.",
+            f"О, порвался, {random.choice(TRASH_WORDS)}{name_suffix}.",
         ]
     elif any(w in q for w in why_words):
         topic = _extract_topic(q)
@@ -684,7 +698,7 @@ def generate_treshnyak_reply(text, addressed_name=""):
     if "трешняк" in low or any(w in q for w in insult):
         reply = maybe_swear(reply, 0.85)
     else:
-        reply = maybe_swear(reply, 0.5)
+        reply = maybe_swear(reply, 0.55)
     return reply
 
 # ============ ВОПРОСЫ "КТО САМЫЙ..." (ЛЮБЫЕ ВАРИАЦИИ) ============
@@ -701,6 +715,9 @@ WHO_IS_TEMPLATES = [
     "Даже не сомневайся: {name}, {w}.",
     "Сто процентов это {name} — {w}, остальные нервно курят.",
     "Очевидно, что {name} ({w}). Тут и гадать нечего.",
+    "Единогласно: {name} — {w}, расходимся.",
+    "Если б за это давали медаль, {name} уже забрал бы как {w}.",
+    "Суд присяжных вынес вердикт: {name}, {w}.",
 ]
 
 def is_who_is_question(low):
@@ -723,16 +740,16 @@ def answer_who_is_question(text, db, asker_uid):
     u, p = random.choice(candidates)
     name = get_player_mention(p)
     w = random.choice(TRASH_WORDS)
-    if random.random() < 0.35:
+    if random.random() < 0.45:
         w2 = random.choice(TRASH_WORDS)
         if w2 != w:
-            w = f"{w}, {w2}"
+            w = f"{w} и {w2}"
     return pick_unique([t.format(name=name, w=w) for t in WHO_IS_TEMPLATES])
 
 # ============ УТРЕННИЙ ПРОГНОЗ И ПЕРИОДИКА ============
 def generate_short_forecast():
     phrase = pick_unique(FORECAST_PHRASES)
-    if random.random() < 0.5:
+    if random.random() < 0.55:
         phrase += f" ({random.choice(TRASH_WORDS)})"
     return phrase
 
@@ -1409,12 +1426,30 @@ def do_restore(message):
     finally:
         PENDING_ACTIONS.discard(str(message.from_user.id))
 
-# ============ МЕМЫ: РУССКИЙ МЕМ ИЗ СЕТИ + ФОТО ИЗ БЕСЕДЫ ============
+# ============ МЕМЫ: МЕМ ИЗ СЕТИ + ФОТО ИЗ БЕСЕДЫ ============
+MEME_RU_CAPTIONS = [
+    "КОГДА ДУМАЛ, ЧТО ВСЁ ПОД КОНТРОЛЕМ",
+    "Я В ПОНЕДЕЛЬНИК УТРОМ",
+    "КОГДА ДРУГ СКАЗАЛ: «ТАМ ВСЁ НОРМ»",
+    "МОЁ ЛИЦО ПОСЛЕ ТРЕШ-ЗАДАНИЯ",
+    "КОГДА ЗАБЫЛ ВЫКЛЮЧИТЬ УТЮГ",
+    "ПОПЫТКА ВЫЖИТЬ ДО ЗАРПЛАТЫ",
+    "КОГДА ВСЕ ДЕЛАЮТ ВИД, ЧТО СТАБИЛЬНО",
+    "Я ПОСЛЕ ТРЁХ ЧАСОВ СНА",
+    "КОГДА ПОПРОСИЛ «ПО-БЫСТРОМУ»",
+    "АБСУРД, БЛЯТЬ, ОН И В АФРИКЕ АБСУРД",
+    "УЕБИЩЕ +10000 ПОЛУЧЕНО",
+    "ПИДОРАСНЯ СНОВА В СБОРЕ",
+    "МОМЕНТ, КОГДА ЗАШЁЛ НЕ В ТУ ДВЕРЬ",
+    "КОГДА СКАЗАЛ «Я БОЛЬШЕ НЕ ПЬЮ»",
+]
+
 def _load_font(size):
     paths = [
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
     ]
     for p in paths:
         if os.path.exists(p):
@@ -1440,20 +1475,130 @@ def _wrap_text(draw, text, font, max_width):
         lines.append(cur)
     return lines
 
-def make_meme_image(file_bytes, caption_text):
-    if not PIL_AVAILABLE:
+def _open_image_safe(raw_bytes):
+    if not PIL_AVAILABLE or not raw_bytes:
         return None
     try:
-        im = Image.open(io.BytesIO(file_bytes)).convert("RGB")
+        im = Image.open(io.BytesIO(raw_bytes))
+        im.load()
+        if im.mode in ("RGBA", "LA", "P"):
+            bg = Image.new("RGB", im.size, (15, 15, 15))
+            rgba = im.convert("RGBA")
+            bg.paste(rgba, mask=rgba.split()[-1])
+            return bg
+        return im.convert("RGB")
+    except Exception as e:
+        print(f"[IMG OPEN] {e}")
+        return None
+
+def _download_url(url, timeout=12):
+    try:
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                "Accept": "image/*,*/*;q=0.8",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = resp.read()
+            return data if len(data) > 512 else None
+    except Exception as e:
+        print(f"[DL URL] {url} -> {e}")
+        return None
+
+def _download_telegram_file(file_id):
+    try:
+        fi = bot.get_file(file_id)
+        data = bot.download_file(fi.file_path)
+        return data if data and len(data) > 512 else None
+    except Exception as e:
+        print(f"[DL FILE] {e}")
+        return None
+
+def _get_imgflip_memes():
+    now = time.time()
+    if IMGFLIP_CACHE["urls"] and now - IMGFLIP_CACHE["ts"] < 3600:
+        return IMGFLIP_CACHE["urls"]
+    try:
+        req = urllib.request.Request(
+            "https://api.imgflip.com/get_memes",
+            headers={"User-Agent": "Mozilla/5.0"},
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        memes = payload.get("data", {}).get("memes", [])
+        urls = [m["url"] for m in memes if m.get("url")]
+        if urls:
+            IMGFLIP_CACHE["urls"] = urls
+            IMGFLIP_CACHE["ts"] = now
+            return urls
+    except Exception as e:
+        print(f"[IMGFLIP] {e}")
+    return []
+
+def fetch_russian_meme_bytes(caption_text):
+    top = urllib.request.quote("ТРЕШХАУС")
+    bottom = urllib.request.quote((caption_text or "АБСУРД")[:60])
+    templates = ["doge", "drake", "fine", "disastergirl", "stonks", "uno", "cmm"]
+    tpl = random.choice(templates)
+    raw = _download_url(f"https://api.memegen.link/images/{tpl}/{top}/{bottom}.png?width=800")
+    if _open_image_safe(raw):
+        return raw
+
+    urls = _get_imgflip_memes()
+    random.shuffle(urls)
+    for u in urls[:5]:
+        raw = _download_url(u)
+        if _open_image_safe(raw):
+            return raw
+
+    for u in (meme_image_url(random.random()), fallback_image(random.randint(1, 99999))):
+        raw = _download_url(u)
+        if _open_image_safe(raw):
+            return raw
+    return None
+
+def _make_fallback_card(caption_text, seed=0):
+    if not PIL_AVAILABLE:
+        return None
+    rng = random.Random(seed + int(time.time()))
+    w, h = 800, 800
+    c1 = (rng.randint(15, 55), rng.randint(15, 55), rng.randint(20, 65))
+    im = Image.new("RGB", (w, h), c1)
+    draw = ImageDraw.Draw(im)
+    for _ in range(18):
+        x0, y0 = rng.randint(0, w), rng.randint(0, h)
+        x1, y1 = x0 + rng.randint(40, 260), y0 + rng.randint(40, 220)
+        draw.rectangle([x0, y0, x1, y1], outline=(rng.randint(80, 220), rng.randint(60, 120), rng.randint(80, 220)), width=3)
+    draw.rectangle([36, 36, w - 36, h - 36], outline=(240, 240, 240), width=4)
+    font = _load_font(42)
+    lines = _wrap_text(draw, caption_text.upper(), font, w - 120)
+    y = (h - len(lines) * 54) // 2
+    for line in lines:
+        bbox = draw.textbbox((0, 0), line, font=font)
+        lw = bbox[2] - bbox[0]
+        draw.text(((w - lw) // 2 + 3, y + 3), line, font=font, fill=(0, 0, 0))
+        draw.text(((w - lw) // 2, y), line, font=font, fill=(255, 255, 255))
+        y += 54
+    out = io.BytesIO()
+    im.save(out, format="JPEG", quality=88)
+    out.seek(0)
+    return out
+
+def make_meme_image(file_bytes, caption_text):
+    im = _open_image_safe(file_bytes)
+    if not im:
+        return None
+    try:
         max_w = 1080
         if im.width > max_w:
             ratio = max_w / im.width
-            im = im.resize((max_w, int(im.height * ratio)))
+            im = im.resize((max_w, max(1, int(im.height * ratio))))
         draw = ImageDraw.Draw(im)
         font_size = max(28, im.width // 14)
         font = _load_font(font_size)
-        max_text_w = im.width - 40
-        lines = _wrap_text(draw, caption_text.upper(), font, max_text_w)
+        lines = _wrap_text(draw, caption_text.upper(), font, im.width - 40)
         line_h = font_size + 8
         total_h = len(lines) * line_h + 30
         draw.rectangle([0, im.height - total_h, im.width, im.height], fill=(0, 0, 0))
@@ -1461,8 +1606,7 @@ def make_meme_image(file_bytes, caption_text):
         for line in lines:
             bbox = draw.textbbox((0, 0), line, font=font)
             w = bbox[2] - bbox[0]
-            x = (im.width - w) // 2
-            draw.text((x, y), line, font=font, fill=(255, 255, 255))
+            draw.text(((im.width - w) // 2, y), line, font=font, fill=(255, 255, 255))
             y += line_h
         out = io.BytesIO()
         im.save(out, format="JPEG", quality=88)
@@ -1472,43 +1616,38 @@ def make_meme_image(file_bytes, caption_text):
         print(f"[MEME PIL] {e}")
         return None
 
-def make_collage_meme(chat_photo_bytes, meme_bytes, caption_text=""):
-    if not PIL_AVAILABLE:
+def make_collage_meme(first_bytes, second_bytes, caption_text=""):
+    img1 = _open_image_safe(first_bytes)
+    img2 = _open_image_safe(second_bytes)
+    if not img1 or not img2:
         return None
     try:
-        img_chat = Image.open(io.BytesIO(chat_photo_bytes)).convert("RGB")
-        img_meme = Image.open(io.BytesIO(meme_bytes)).convert("RGB")
         horizontal = random.choice([True, False])
-        pad = 12
-
+        pad = 14
         if horizontal:
             target_h = 640
-            w1 = max(1, int(img_chat.width * (target_h / img_chat.height)))
-            w2 = max(1, int(img_meme.width * (target_h / img_meme.height)))
-            img_chat = img_chat.resize((w1, target_h))
-            img_meme = img_meme.resize((w2, target_h))
-            canvas_w = w1 + w2 + pad * 3
-            canvas_h = target_h + pad * 2
-            canvas = Image.new("RGB", (canvas_w, canvas_h), (0, 0, 0))
-            canvas.paste(img_chat, (pad, pad))
-            canvas.paste(img_meme, (pad * 2 + w1, pad))
+            w1 = max(1, int(img1.width * (target_h / max(1, img1.height))))
+            w2 = max(1, int(img2.width * (target_h / max(1, img2.height))))
+            img1 = img1.resize((w1, target_h))
+            img2 = img2.resize((w2, target_h))
+            canvas = Image.new("RGB", (w1 + w2 + pad * 3, target_h + pad * 2), (0, 0, 0))
+            canvas.paste(img1, (pad, pad))
+            canvas.paste(img2, (pad * 2 + w1, pad))
         else:
             target_w = 800
-            h1 = max(1, int(img_chat.height * (target_w / img_chat.width)))
-            h2 = max(1, int(img_meme.height * (target_w / img_meme.width)))
-            img_chat = img_chat.resize((target_w, h1))
-            img_meme = img_meme.resize((target_w, h2))
-            canvas_w = target_w + pad * 2
-            canvas_h = h1 + h2 + pad * 3
-            canvas = Image.new("RGB", (canvas_w, canvas_h), (0, 0, 0))
-            canvas.paste(img_chat, (pad, pad))
-            canvas.paste(img_meme, (pad, pad * 2 + h1))
+            h1 = max(1, int(img1.height * (target_w / max(1, img1.width))))
+            h2 = max(1, int(img2.height * (target_w / max(1, img2.width))))
+            img1 = img1.resize((target_w, h1))
+            img2 = img2.resize((target_w, h2))
+            canvas = Image.new("RGB", (target_w + pad * 2, h1 + h2 + pad * 3), (0, 0, 0))
+            canvas.paste(img1, (pad, pad))
+            canvas.paste(img2, (pad, pad * 2 + h1))
 
         if caption_text:
-            draw = ImageDraw.Draw(canvas)
             font_size = max(26, canvas.width // 18)
             font = _load_font(font_size)
-            lines = _wrap_text(draw, caption_text.upper(), font, canvas.width - 40)
+            tmp_draw = ImageDraw.Draw(canvas)
+            lines = _wrap_text(tmp_draw, caption_text.upper(), font, canvas.width - 40)
             line_h = font_size + 8
             bar_h = len(lines) * line_h + 26
             new_canvas = Image.new("RGB", (canvas.width, canvas.height + bar_h), (0, 0, 0))
@@ -1518,8 +1657,7 @@ def make_collage_meme(chat_photo_bytes, meme_bytes, caption_text=""):
             for line in lines:
                 bbox = draw.textbbox((0, 0), line, font=font)
                 w = bbox[2] - bbox[0]
-                x = (new_canvas.width - w) // 2
-                draw.text((x, y), line, font=font, fill=(255, 255, 255))
+                draw.text(((new_canvas.width - w) // 2, y), line, font=font, fill=(255, 255, 255))
                 y += line_h
             canvas = new_canvas
 
@@ -1531,23 +1669,6 @@ def make_collage_meme(chat_photo_bytes, meme_bytes, caption_text=""):
         print(f"[COLLAGE MEME] {e}")
         return None
 
-def _download_telegram_file(file_id):
-    try:
-        fi = bot.get_file(file_id)
-        return bot.download_file(fi.file_path)
-    except Exception as e:
-        print(f"[DL FILE] {e}")
-        return None
-
-def _download_url(url):
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            return resp.read()
-    except Exception as e:
-        print(f"[DL URL] {e}")
-        return None
-
 @bot.message_handler(commands=["mem", "meme", "мем"])
 def cmd_mem(message):
     send_meme(message)
@@ -1557,55 +1678,37 @@ def send_meme(message, custom_caption=""):
     with DB_LOCK:
         db = load_db()
         pool = list(db.get("recent_media", {}).get(cid, []))
-    caption_variants = [
-        "Когда думал, что всё под контролем",
-        "Я в понедельник утром",
-        "Тот момент, когда сказал «ещё пять минут»",
-        "Когда друг сказал, что всё будет норм",
-        "Моё лицо, когда увидел задание дня",
-        "Когда понял, что забыл выключить утюг",
-        "Когда все делают вид, что всё стабильно",
-        "Я после трёх часов сна",
-        "Когда попросил «по-быстрому»",
-    ]
-    caption = custom_caption.strip() if custom_caption else pick_unique(caption_variants)
 
-    net_url = fetch_russian_meme_url()
-    meme_raw = _download_url(net_url)
+    caption = custom_caption.strip() if custom_caption else pick_unique(MEME_RU_CAPTIONS)
+    meme_raw = fetch_russian_meme_bytes(caption)
 
-    # 1) Если есть фото из беседы и скачался мем из сети — делаем коллаж
-    if pool and meme_raw and PIL_AVAILABLE:
-        file_id = random.choice(pool[-30:])
-        chat_raw = _download_telegram_file(file_id)
-        if chat_raw:
-            collage = make_collage_meme(chat_raw, meme_raw, caption)
-            if collage:
-                try:
-                    bot.send_photo(message.chat.id, collage, caption=html.escape(caption))
-                    return
-                except Exception as e:
-                    print(f"[MEME COLLAGE SEND] {e}")
-
-    # 2) Если только фото из беседы
+    chat_raw = None
     if pool:
-        file_id = random.choice(pool[-30:])
-        raw = _download_telegram_file(file_id)
-        if raw and PIL_AVAILABLE:
-            img_io = make_meme_image(raw, caption)
-            if img_io:
+        for fid in reversed(pool[-15:]):
+            chat_raw = _download_telegram_file(fid)
+            if _open_image_safe(chat_raw):
+                break
+            chat_raw = None
+
+    if chat_raw and meme_raw:
+        collage = make_collage_meme(chat_raw, meme_raw, caption)
+        if collage:
+            try:
+                bot.send_photo(message.chat.id, collage, caption=html.escape(caption))
+                return
+            except Exception as e:
+                print(f"[MEME COLLAGE SEND] {e}")
+
+    if meme_raw:
+        second_raw = _download_url(fallback_image(random.randint(1, 99999)))
+        if second_raw:
+            collage2 = make_collage_meme(meme_raw, second_raw, caption)
+            if collage2:
                 try:
-                    bot.send_photo(message.chat.id, img_io, caption=html.escape(caption))
+                    bot.send_photo(message.chat.id, collage2, caption=html.escape(caption))
                     return
                 except Exception as e:
-                    print(f"[MEME SEND] {e}")
-        try:
-            bot.send_photo(message.chat.id, file_id, caption=html.escape(caption))
-            return
-        except Exception as e:
-            print(f"[MEME CACHE] {e}")
-
-    # 3) Если только мем из интернета
-    if meme_raw and PIL_AVAILABLE:
+                    print(f"[MEME COLLAGE2 SEND] {e}")
         img_io = make_meme_image(meme_raw, caption)
         if img_io:
             try:
@@ -1613,10 +1716,25 @@ def send_meme(message, custom_caption=""):
                 return
             except Exception as e:
                 print(f"[MEME NET SEND] {e}")
-    try:
-        bot.send_photo(message.chat.id, net_url, caption=html.escape(caption))
-    except Exception:
-        bot.send_message(message.chat.id, html.escape(caption))
+
+    if chat_raw:
+        img_io = make_meme_image(chat_raw, caption)
+        if img_io:
+            try:
+                bot.send_photo(message.chat.id, img_io, caption=html.escape(caption))
+                return
+            except Exception as e:
+                print(f"[MEME CHAT SEND] {e}")
+
+    card = _make_fallback_card(caption, seed=message.message_id)
+    if card:
+        try:
+            bot.send_photo(message.chat.id, card, caption=html.escape(caption))
+            return
+        except Exception as e:
+            print(f"[MEME CARD SEND] {e}")
+
+    bot.send_message(message.chat.id, html.escape(caption))
 
 # ============ РЕЙТИНГ, МЕМ, ТРЕШНЯК, ФИЛОСОФИЯ В ЧАТЕ ============
 @bot.message_handler(content_types=["text"])
