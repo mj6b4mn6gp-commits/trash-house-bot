@@ -971,28 +971,31 @@ def cmd_restore(message):
         save_db(parsed)
     bot.reply_to(message, f"База восстановлена. Игроков в файле: <b>{len(parsed['players'])}</b>.")
 
-@bot.message_handler(commands=["setshop"], content_types=["photo", "text"])
-def cmd_setshop(message):
-    if not is_adm(message.from_user.id):
-        bot.reply_to(message, "Только для админов.")
+def _handle_setshop(m):
+    if not is_adm(m.from_user.id):
+        bot.reply_to(m, "Только для админов.")
         return
-    parts = (message.caption or message.text or "").split()
+    parts = (m.caption or m.text or "").split()
     item = parts[1].lower() if len(parts) > 1 else ""
     if item not in SHOP_ITEMS:
-        bot.reply_to(message, "Формат: фото с подписью <code>/setshop beer</code>, <code>vodka</code> или <code>dose</code>.")
+        bot.reply_to(m, "Формат: фото с подписью <code>/setshop beer</code>, <code>vodka</code> или <code>dose</code>.")
         return
-    photo = message.photo[-1] if message.photo else (
-        message.reply_to_message.photo[-1]
-        if message.reply_to_message and message.reply_to_message.photo else None
+    photo = m.photo[-1] if m.photo else (
+        m.reply_to_message.photo[-1]
+        if m.reply_to_message and m.reply_to_message.photo else None
     )
     if not photo:
-        bot.reply_to(message, "Прикрепи фото или ответь командой на фото.")
+        bot.reply_to(m, "Прикрепи фото или ответь командой на фото.")
         return
     with LOCK:
         db = load_db()
         db.setdefault("shop_pics", {})[item] = photo.file_id
         save_db(db)
-    bot.reply_to(message, f"Сохранил картинку для <b>{SHOP_ITEMS[item][0]}</b>.")
+    bot.reply_to(m, f"✅ Сохранил картинку для <b>{SHOP_ITEMS[item][0]}</b>! При покупке она улетит в беседу с ником игрока.")
+
+@bot.message_handler(commands=["setshop"])
+def cmd_setshop_reply(m):
+    _handle_setshop(m)
 
 @bot.message_handler(commands=["wallet", "кошелек", "кошелёк"])
 def cmd_wallet(message):
@@ -1409,6 +1412,11 @@ def cmd_mem(m):
 
 @bot.message_handler(content_types=["photo", "video", "video_note"])
 def on_media(m):
+    cap_low = (m.caption or "").strip().lower()
+    if cap_low.startswith("/setshop"):
+        _handle_setshop(m)
+        return
+
     is_g = m.chat.type in ("group", "supergroup")
     if is_g:
         if m.video_note:
@@ -1434,6 +1442,7 @@ def on_media(m):
                     del lst[:-50]
                 save_db(db)
         return
+
     uid = str(m.from_user.id)
     with LOCK:
         db = load_db()
