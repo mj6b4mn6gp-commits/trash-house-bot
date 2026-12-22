@@ -1,4 +1,3 @@
-
 import datetime
 import html
 import io
@@ -928,5 +927,3 @@ if __name__ == "__main__":
     threading.Thread(target=bg_loop, daemon=True).start()
     threading.Thread(target=trash_loop, daemon=True).start()
     run_polling()
-```[cite: 1]
-
