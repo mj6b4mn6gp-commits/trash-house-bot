@@ -734,7 +734,30 @@ def start_blogger_game(cid, uid):
     send_blogger_q(cid)
 
 @bot.message_handler(commands=["setitempic"])
+def @bot.message_handler(commands=["setitempic"])
 def cmd_setitempic(m):
+    if not is_adm(m.from_user.id):
+        return bot.reply_to(m, "Только админ.")
+    parts = (m.text or "").split(maxsplit=1)
+    if len(parts) < 2 or parts[1].strip() not in ("beer", "vodka", "dose"):
+        return bot.reply_to(m, "Формат: /setitempic beer | vodka | dose")
+    kind = parts[1].strip()
+    fid = None
+    if m.reply_to_message and m.reply_to_message.photo:
+        fid = m.reply_to_message.photo[-1].file_id
+    else:
+        with LOCK:
+            db = load_db()
+            lst = db["recent_media"].get(str(m.chat.id), [])
+            if lst:
+                fid = lst[-1]
+    if not fid:
+        return bot.reply_to(m, "Нет фото. Сначала пришли картинку в этот чат, потом напиши /setitempic beer")
+    with LOCK:
+        db = load_db()
+        db.setdefault("shop_pics", {})[kind] = fid
+        save_db(db)
+    bot.reply_to(m, f"✅ Картинка «{kind}» сохранена.")(m):
     if not is_adm(m.from_user.id): return bot.reply_to(m, "Только админ.")
     parts = (m.text or "").split(maxsplit=1)
     if len(parts) < 2 or parts[1].strip() not in ("beer", "vodka", "dose"):
@@ -822,9 +845,24 @@ def cmd_unban(m):
 def on_media(m):
     if m.photo:
         with LOCK:
-            db = load_db(); lst = db["recent_media"].setdefault(str(m.chat.id), []); lst.append(m.photo[-1].file_id)
+            db = load_db()
+            lst = db["recent_media"].setdefault(str(m.chat.id), [])
+            lst.append(m.photo[-1].file_id)
             if len(lst) > 120: del lst[:-120]
             save_db(db)
+        if m.chat.type == "private":
+            cap = (m.caption or "").strip().lower()
+            if cap.startswith("/setitempic ") and is_adm(m.from_user.id):
+                kind = cap.split()[1].strip()
+                if kind in ("beer", "vodka", "dose"):
+                    with LOCK:
+                        db = load_db()
+                        db.setdefault("shop_pics", {})[kind] = m.photo[-1].file_id
+                        save_db(db)
+                    bot.reply_to(m, f"✅ Картинка «{kind}» сохранена.")
+                    return
+            bot.reply_to(m, "📥 Фото сохранено! Теперь напиши отдельным сообщением:\n/setitempic beer (или vodka / dose) — для магазина\n/addpack мемы — для мемов")
+            return
     if m.chat.type in ("group", "supergroup"):
         if m.video_note:
             uid = str(m.from_user.id)
