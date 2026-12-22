@@ -498,7 +498,7 @@ def offer_quick(cid, tuid, tp, init_uid):
         reply_markup=kb,
     )
     return None
-    def process_quick(db, now):
+   def process_quick(db, now):
     acts = []
     for tid, qt in list(db.get("quick_tasks", {}).items()):
         st = qt.get("status")
