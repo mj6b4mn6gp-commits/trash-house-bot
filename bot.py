@@ -734,7 +734,7 @@ def start_blogger_game(cid, uid):
     send_blogger_q(cid)
 
 @bot.message_handler(commands=["setitempic"])
-def @bot.message_handler(commands=["setitempic"])
+@bot.message_handler(commands=["setitempic"])
 def cmd_setitempic(m):
     if not is_adm(m.from_user.id):
         return bot.reply_to(m, "Только админ.")
