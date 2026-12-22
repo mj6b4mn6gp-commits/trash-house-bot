@@ -1,4 +1,4 @@
-```python
+
 import datetime
 import html
 import io
@@ -930,4 +930,3 @@ if __name__ == "__main__":
     run_polling()
 ```[cite: 1]
 
-```
