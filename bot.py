@@ -480,7 +480,7 @@ def offer_quick(cid, tuid, tp, init_uid):
         f"Выполнил — +2 балла и +25 дублей, провалил — -2 балла.",
         reply_markup=kb,
     )
-  return None
+    return None
 
 
 def process_quick(db, now):
@@ -727,7 +727,10 @@ def cmd_give_dubls(m):
     parts = (m.text or "").split()
     if len(parts) < 3:
         return bot.reply_to(m, "Формат: <code>/give_dubls @user 200</code>")
-    amount = int(parts[2])
+    try:
+        amount = int(parts[2])
+    except ValueError:
+        return bot.reply_to(m, "Сумма должна быть целым числом.")
     with LOCK:
         db = load_db()
         tu, tp = find_p(db, parts[1])
@@ -748,8 +751,7 @@ def cmd_pin(m):
     with LOCK:
         db = load_db()
         p = db["players"].setdefault(
-            uid, new_player(message.from_user.first_name or "Игрок", message.from_user.username or "")
-            if False else new_player(m.from_user.first_name or "Игрок", m.from_user.username or "")
+            uid, new_player(m.from_user.first_name or "Игрок", m.from_user.username or "")
         )
         ensure_p(p)
         p["pin"] = parts[1].strip()
@@ -934,6 +936,16 @@ def quiz_q(cid, uid, i):
 def on_media(m):
     if (m.caption or "").strip().lower().startswith("/setshop"):
         return _handle_setshop(m)
+    uid = str(m.from_user.id)
+    if m.video_note:
+        with LOCK:
+            db = load_db()
+            qt = q_active(db, uid)
+            if qt and qt.get("status") == "accepted":
+                qt["video_file_id"] = m.video_note.file_id
+                save_db(db)
+                bot.reply_to(m, "🎬 Кружок принят к быстрому заданию!")
+                return
     if m.chat.type in ("group", "supergroup") and m.photo:
         with LOCK:
             db = load_db()
@@ -942,13 +954,15 @@ def on_media(m):
             db["recent_media"][str(m.chat.id)] = lst[-50:]
             save_db(db)
         return
-    uid = str(m.from_user.id)
     with LOCK:
         db = load_db()
         p = db["players"].get(uid)
         if not p or not p.get("task") or p["task"].get("status") != "pending":
             return
-        fid = m.photo[-1].file_id if m.photo else (m.video.file_id if m.video else None)
+        fid = (
+            m.photo[-1].file_id if m.photo
+            else (m.video.file_id if m.video else (m.video_note.file_id if m.video_note else None))
+        )
         if not fid:
             return
         db["counters"]["proof"] = int(db["counters"].get("proof", 0)) + 1
@@ -970,8 +984,11 @@ def on_media(m):
     cap = f"📣 <b>{html.escape(mn)}</b> сдаёт задание:\n🎯 {html.escape(tt)}"
     if m.photo:
         bot.send_photo(int(target), fid, caption=cap, reply_markup=kb)
-    else:
+    elif m.video:
         bot.send_video(int(target), fid, caption=cap, reply_markup=kb)
+    else:
+        bot.send_video_note(int(target), fid)
+        bot.send_message(int(target), cap, reply_markup=kb)
     bot.reply_to(m, "✅ Пруф отправлен на голосование.")
 
 
@@ -982,6 +999,14 @@ def on_text(m):
     uid, text = str(m.from_user.id), m.text
     if uid in PENDING:
         return
+    with R_LOCK:
+        RECENT.append((uid, text[:200]))
+    with LOCK:
+        db = load_db()
+        msgs = db.setdefault("recent_msgs", [])
+        msgs.append({"uid": uid, "text": text[:200], "ts": int(time.time())})
+        db["recent_msgs"] = msgs[-100:]
+        save_db(db)
     low = text.lower().strip()
     if low in ("бэкап", "бекап"):
         return cmd_backup(m)
@@ -1045,6 +1070,19 @@ def on_cb(c):
     if d == "m:submit":
         bot.answer_callback_query(c.id)
         return bot.send_message(c.message.chat.id, "Пришли фото или видео-пруф.")
+    if d == "m:vpanel":
+        with LOCK:
+            db = load_db()
+            ch = db["chats"].get(str(c.message.chat.id)) or {}
+            v = ch.get("vote") or {}
+            active = bool(v.get("active"))
+            ballots = len(v.get("ballots") or {})
+        bot.answer_callback_query(c.id)
+        status = f"активно, голосов: <b>{ballots}</b>" if active else "сейчас не запущено"
+        return bot.send_message(
+            c.message.chat.id,
+            f"🗳 <b>Голосование на вылет</b>: {status}.\nЗапуск — кнопка «Старт недели (админ)».",
+        )
     if d == "m:quiz":
         with LOCK:
             db = load_db()
