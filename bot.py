@@ -757,7 +757,7 @@ def cmd_setitempic(m):
         db = load_db()
         db.setdefault("shop_pics", {})[kind] = fid
         save_db(db)
-    bot.reply_to(m, f"✅ Картинка «{kind}» сохранена.")(m):
+   bot.reply_to(m, f"✅ Картинка «{kind}» сохранена.")
     if not is_adm(m.from_user.id): return bot.reply_to(m, "Только админ.")
     parts = (m.text or "").split(maxsplit=1)
     if len(parts) < 2 or parts[1].strip() not in ("beer", "vodka", "dose"):
