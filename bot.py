@@ -665,7 +665,7 @@ def _check_jeopardy_answer(m, uid, topic, val):
         p["game_blocked"] = True
         save_db(db)
         bot.reply_to(m, f"❌ Неверно! Правильный ответ: <b>{html.escape(right)}</b>.\n⛔ Доступ к «Своей игре» заблокирован до завтра.")
-        def offer_quick(cid, tuid, tp, init_uid):
+def offer_quick(cid, tuid, tp, init_uid):
     with LOCK:
         db = load_db()
         if tp.get("eliminated"):
