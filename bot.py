@@ -1,3 +1,4 @@
+```python
 import datetime
 import html
 import io
@@ -683,6 +684,63 @@ def send_meme_collage(message, caption=""):
     else:
         bot.send_message(message.chat.id, html.escape(cap))
 
+def _is_valid_db(data):
+    return isinstance(data, dict) and isinstance(data.get("players"), dict)
+
+@bot.message_handler(commands=["backup"])
+def cmd_backup(message):
+    if not is_adm(message.from_user.id):
+        bot.reply_to(message, "Только для админов.")
+        return
+    with LOCK:
+        db = load_db()
+        save_db(db)
+    if not os.path.exists(DB_FILE):
+        bot.reply_to(message, "Файл базы ещё не создан.")
+        return
+    with open(DB_FILE, "rb") as f:
+        bot.send_document(message.chat.id, f, visible_file_name=DB_FILE, caption="Бэкап базы ТрЕшХаУса.")
+
+@bot.message_handler(commands=["restore"])
+def cmd_restore(message):
+    if not is_adm(message.from_user.id):
+        bot.reply_to(message, "Только для админов.")
+        return
+
+    doc = message.document or (message.reply_to_message.document if message.reply_to_message else None)
+    if not doc:
+        bot.reply_to(message, "Ответь командой <code>рестор</code> (или <code>/restore</code>) на файл <code>db.json</code>, чтобы вернуть прогресс.")
+        return
+
+    raw = _dl(doc.file_id)
+    if not raw:
+        bot.reply_to(message, "Не удалось скачать файл.")
+        return
+
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except Exception:
+        bot.reply_to(message, "Файл не является корректным JSON.")
+        return
+
+    if not _is_valid_db(parsed):
+        bot.reply_to(message, "В файле нет структуры базы (нужен объект с <code>players</code>).")
+        return
+
+    for k, v in DEFAULT_DB.items():
+        parsed.setdefault(k, json.loads(json.dumps(v)))
+
+    with LOCK:
+        if os.path.exists(DB_FILE):
+            try:
+                with open(DB_FILE, "rb") as src, open(DB_FILE + ".bak", "wb") as dst:
+                    dst.write(src.read())
+            except Exception:
+                pass
+        save_db(parsed)
+
+    bot.reply_to(message, f"База восстановлена. Игроков в файле: <b>{len(parsed['players'])}</b>.")
+
 @bot.message_handler(commands=["setshop"], content_types=["photo", "text"])
 def cmd_setshop(message):
     if not is_adm(message.from_user.id):
@@ -762,19 +820,23 @@ def handle_text(message):
     low = text.lower()
     is_grp = message.chat.type in ("group", "supergroup")
 
+    if low in ("бэкап", "бекап"):
+        cmd_backup(message)
+        return
+    if low == "рестор":
+        cmd_restore(message)
+        return
+
     if low in ("кошелек", "кошелёк", "баланс", "дубли"):
         cmd_wallet(message)
         return
-
     m = re.match(r"^(?:/mem|/meme|мем)(?:\s+(.*))?$", text, flags=re.IGNORECASE | re.DOTALL)
     if m:
         send_meme_collage(message, m.group(1) or "")
         return
-
     if is_grp and low in ("рейтинг", "топ", "rating"):
         cmd_rating(message)
         return
-
     if is_grp and "кто" in low and any(k in low for k in ("самый", "самая", "самое", "тупой", "тупая", "тут", "больше всех")):
         with LOCK:
             db = load_db()
@@ -783,7 +845,6 @@ def handle_text(message):
             _, p = random.choice(pool)
             bot.reply_to(message, html.escape(f"{mention(p)} — {random.choice(TRASH)}, без вариантов."))
         return
-
     ensure_bot()
     if "трешняк" in low or (BOT_USER and f"@{BOT_USER}" in low) or "?" in text:
         with LOCK:
@@ -797,7 +858,6 @@ def on_cb(call):
     data = call.data or ""
     uid = str(call.from_user.id)
     cid = call.message.chat.id
-
     if data == "m:wallet":
         bot.answer_callback_query(call.id)
         with LOCK:
@@ -805,12 +865,10 @@ def on_cb(call):
             p = db["players"].get(uid)
         bot.send_message(cid, wallet_txt(p) if p else "Сначала впиши имя через /start.")
         return
-
     if data == "m:shop":
         bot.answer_callback_query(call.id)
         bot.send_message(cid, "🛒 <b>Магазин</b>\nАлкоголь и доза — за <b>дубли</b>.", reply_markup=shop_kb())
         return
-
     if data.startswith("buy:"):
         item = data.split(":", 1)[1]
         if item in SHOP_ITEMS:
@@ -819,18 +877,15 @@ def on_cb(call):
             return
         bot.answer_callback_query(call.id, "Раздел в разработке")
         return
-
     if data == "m:rating":
         bot.answer_callback_query(call.id)
         cmd_rating(call.message)
         return
-
     if data.startswith("bq:"):
         idx = int(data.split(":")[1])
         ans = BLOGGER_QUIZ_STATE.get(str(cid))
         bot.answer_callback_query(call.id, "✅ Верно!" if idx == ans else "❌ Мимо!")
         return
-
     bot.answer_callback_query(call.id, "Готово")
 
 def health():
@@ -873,3 +928,6 @@ if __name__ == "__main__":
     threading.Thread(target=bg_loop, daemon=True).start()
     threading.Thread(target=trash_loop, daemon=True).start()
     run_polling()
+```[cite: 1]
+
+```
