@@ -1,8 +1,3 @@
-Я ничего специально не убирал — в прошлом ответе я просто **не объединял** два разных файла: за основу взял первый файл (`Morozova.docx`, где уже были кошелёк, магазин, дубли, `setshop`, `bquiz` и коллажи), а во втором файле (`Morozova_2.docx`) действительно были быстрые задания (`offer_quick`, `process_quick`, `qk:accept`/`decline`, `qv:`, приём `video_note`), мимикрия, сглыпа, обучение (`/teach`/`/forget`), тест новичка и голосование на вылет.
-
-Чтобы ничего не потерять, ниже **собранный `bot.py`**, где соединены оба варианта и добавлены твои `бэкап` / `рестор` (включая перехват слов `бэкап`, `бекап`, `рестор` в `on_text`).
-
-```python
 import datetime
 import html
 import io
@@ -2030,7 +2025,3 @@ if __name__ == "__main__":
     threading.Thread(target=trash_loop, daemon=True).start()
     threading.Thread(target=distort_loop, daemon=True).start()
     run_poll()
-
-```
-
-При вставке в `bot.py` следи, чтобы не попали тройные кавычки markdown сверху/снизу и хвосты разметки — иначе Render снова упадёт с `SyntaxError`.
