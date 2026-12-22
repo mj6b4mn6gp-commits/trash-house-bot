@@ -26,6 +26,8 @@ if not TOKEN:
 ADMINS = {x.strip() for x in os.environ.get("ADMIN_IDS", "").split(",") if x.strip()}
 GROUP_ID = os.environ.get("GROUP_CHAT_ID", "").strip()
 
+bot = telebot.TeleBot(TOKEN, parse_mode="HTML")
+
 DB_FILE = "db.json"
 LOCK = threading.Lock()
 WEEK = 7 * 86400
