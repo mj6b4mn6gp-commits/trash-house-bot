@@ -138,6 +138,9 @@ IMGS = {
     "onion": "russia,kitchen,old,panelka",
     "lemon": "russia,kitchen,panelka,dark",
     "excall": "russia,night,phone,dark",
+    "beer": "beer,bottle,night,dark",
+    "vodka": "vodka,bottle,dark,night",
+    "dose": "syringe,dark,neon,night",
 }
 
 DARK = [
@@ -187,6 +190,11 @@ def _group_chat_int():
         return int(GROUP_ID) if GROUP_ID else None
     except ValueError:
         return None
+
+
+def _target_chat_id(fallback_cid):
+    gid = _group_chat_int()
+    return gid if gid is not None else fallback_cid
 
 
 def today_msk():
@@ -319,10 +327,10 @@ def _dl(fid):
 
 def send_pic(cid, url, cap="", kb=None, seed="dark"):
     try:
-        return bot.send_photo(cid, url, caption=cap, reply_markup=kb)
+        return bot.send_photo(cid, url, caption=cap, reply_markup=kb, timeout=15)
     except Exception:
         try:
-            return bot.send_photo(cid, fb_img(seed), caption=cap, reply_markup=kb)
+            return bot.send_photo(cid, fb_img(seed), caption=cap, reply_markup=kb, timeout=15)
         except Exception:
             return bot.send_message(cid, cap or "Картинка не загрузилась", reply_markup=kb)
 
@@ -333,7 +341,7 @@ def send_shop_pic(cid, item, cap="", kb=None):
         fid = (db.get("shop_pics") or {}).get(item)
     if fid:
         try:
-            return bot.send_photo(cid, fid, caption=cap, reply_markup=kb)
+            return bot.send_photo(cid, fid, caption=cap, reply_markup=kb, timeout=15)
         except Exception:
             pass
     return send_pic(cid, img_url(item), cap=cap, kb=kb, seed=item)
@@ -404,6 +412,7 @@ def q_active(db, tuid):
 
 
 def buy_shop_item(buyer_uid, item, chat_id):
+    notify = None
     with LOCK:
         db = load_db()
         p = db["players"].get(str(buyer_uid))
@@ -418,12 +427,13 @@ def buy_shop_item(buyer_uid, item, chat_id):
             p["dubls"] = dubls - cost
             p["trophies"].append(item)
             save_db(db)
-            send_shop_pic(
-                chat_id, item,
-                cap=f"{title} куплено за <b>{cost}</b> дублей! Игрок: <b>{html.escape(mention(p))}</b>",
+            notify = (
+                "pic",
+                item,
+                f"{title} куплено за <b>{cost}</b> дублей! Игрок: <b>{html.escape(mention(p))}</b>",
             )
-            return True, f"Куплено: {title}."
-        if item == "quick":
+            res = (True, f"Куплено: {title}.")
+        elif item == "quick":
             cost = 200
             if dubls < cost:
                 return False, f"Не хватает дублей: нужно {cost}, у тебя {dubls}."
@@ -434,18 +444,33 @@ def buy_shop_item(buyer_uid, item, chat_id):
             eq["count"] = int(eq.get("count", 0)) + 1
             p["dubls"] = dubls - cost
             save_db(db)
-            bot.send_message(chat_id, f"⚡ <b>{html.escape(mention(p))}</b> купил доп. быстрое задание за <b>{cost}</b> дублей!")
-            return True, "Куплено доп. быстрое задание."
-        if item == "cops":
+            notify = ("msg", f"⚡ <b>{html.escape(mention(p))}</b> купил доп. быстрое задание за <b>{cost}</b> дублей!")
+            res = (True, "Куплено доп. быстрое задание.")
+        elif item == "cops":
             cost = 800
             if dubls < cost:
                 return False, f"Не хватает дублей: нужно {cost}, у тебя {dubls}."
             p["dubls"] = dubls - cost
             p["statuses"].append("Откуп от копов")
             save_db(db)
-            bot.send_message(chat_id, f"🛡 <b>{html.escape(mention(p))}</b> купил откуп от копов за <b>{cost}</b> дублей!")
-            return True, "Куплен откуп от копов."
-    return False, "Неизвестный товар."
+            notify = ("msg", f"🛡 <b>{html.escape(mention(p))}</b> купил откуп от копов за <b>{cost}</b> дублей!")
+            res = (True, "Куплен откуп от копов.")
+        else:
+            return False, "Неизвестный товар."
+
+    target_cid = _target_chat_id(chat_id)
+
+    def _send_notify():
+        try:
+            if notify[0] == "pic":
+                send_shop_pic(target_cid, notify[1], cap=notify[2])
+            else:
+                bot.send_message(target_cid, notify[1])
+        except Exception as e:
+            print("[SHOP_SEND]", e)
+
+    threading.Thread(target=_send_notify, daemon=True).start()
+    return res
 
 
 def offer_quick(cid, tuid, tp, init_uid):
@@ -692,6 +717,11 @@ def cmd_setshop_reply(m):
     _handle_setshop(m)
 
 
+@bot.message_handler(commands=["shop", "магазин"])
+def cmd_shop(m):
+    bot.reply_to(m, "🛒 <b>Магазин</b> (всё за <b>дубли</b>):", reply_markup=shop_kb())
+
+
 @bot.message_handler(commands=["wallet", "кошелек", "кошелёк"])
 def cmd_wallet(message):
     uid = str(message.from_user.id)
@@ -733,7 +763,7 @@ def cmd_give_dubls(m):
         return bot.reply_to(m, "Сумма должна быть целым числом.")
     with LOCK:
         db = load_db()
-        tu, tp = find_p(db, parts[1])
+        _, tp = find_p(db, parts[1])
         if not tp:
             return bot.reply_to(m, "Игрок не найден.")
         ensure_p(tp)
@@ -910,7 +940,7 @@ def _check_jeopardy_answer(m, uid, topic, val):
 def cmd_start(m):
     send_pic(
         m.chat.id, img_url("start"),
-        "<b>ТрЕшХаУс</b>\nКоманды: /wallet, /dubls, /game, /pin, /steal, /cops, /rating, /backup, /restore.",
+        "<b>ТрЕшХаУс</b>\nКоманды: /shop, /wallet, /dubls, /game, /pin, /steal, /cops, /rating, /backup, /restore.",
         menu_kb(),
     )
 
@@ -1012,6 +1042,8 @@ def on_text(m):
         return cmd_backup(m)
     if low == "рестор":
         return cmd_restore(m)
+    if low in ("магазин", "шоп"):
+        return cmd_shop(m)
     if low in ("кошелек", "кошелёк", "баланс"):
         return cmd_wallet(m)
     if low in ("дубли", "дублей"):
@@ -1125,8 +1157,14 @@ def on_cb(c):
             menu_kb(),
         )
     if d.startswith("buy:"):
-        ok, msg = buy_shop_item(uid, d.split(":", 1)[1], c.message.chat.id)
-        return bot.answer_callback_query(c.id, msg, show_alert=not ok)
+        item = d.split(":", 1)[1]
+        bot.answer_callback_query(c.id, "Обрабатываю...")
+        ok, msg = buy_shop_item(uid, item, c.message.chat.id)
+        try:
+            bot.send_message(c.message.chat.id, msg if ok else f"⚠️ {msg}")
+        except Exception as e:
+            print("[BUY_CB]", e)
+        return
     if d.startswith("jg:t:"):
         _, _, tu, tidx = d.split(":")
         if uid != tu:
