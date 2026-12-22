@@ -1,24 +1,16 @@
 import datetime
 import html
-import io
 import json
 import os
 import random
 import re
 import threading
 import time
-import urllib.request
 import zlib
 from collections import deque
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import telebot
 from telebot import types
-
-try:
-    from PIL import Image, ImageDraw, ImageFont
-    PIL_OK = True
-except Exception:
-    PIL_OK = False
 
 TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 if not TOKEN:
@@ -35,7 +27,6 @@ PROOF_VOTE = 86400
 PROOF_MIN = 6
 MORNING_H = 9
 TASK_H = 20
-MIMIC_SEC = 600
 Q_TASK_SEC = 300
 Q_VOTE_SEC = 600
 Q_MAX_DAY = 3
@@ -45,7 +36,6 @@ BOT_ID = None
 BOT_USER = None
 RECENT = deque(maxlen=400)
 R_LOCK = threading.Lock()
-BLOGGER_QUIZ_STATE = {}
 STEAL_ATTEMPTS = {}
 
 SHOP_ITEMS = {
@@ -203,16 +193,6 @@ def today_msk():
     return (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=3)).date().isoformat()
 
 
-def pick_u(items):
-    if not items:
-        return ""
-    with R_LOCK:
-        fr = [x for x in items if x not in RECENT]
-        ch = random.choice(fr if fr else items)
-        RECENT.append(ch)
-    return ch
-
-
 def mention(p):
     if not p:
         return "бродяга"
@@ -275,7 +255,10 @@ def wallet_txt(p):
 def rating_txt(db):
     if not db["players"]:
         return "<b>ТрЕшХаУс</b>\nПока никого."
-    ordp = sorted(db["players"].items(), key=lambda kv: (bool(kv[1].get("eliminated")), -float(kv[1].get("score", 0))))
+    ordp = sorted(
+        db["players"].items(),
+        key=lambda kv: (bool(kv[1].get("eliminated")), -float(kv[1].get("score", 0))),
+    )
     lines = ["<b>РЕЙТИНГ ТРЭШ-ХАУСА</b>"]
     for i, (_, p) in enumerate(ordp, 1):
         ensure_p(p)
@@ -366,7 +349,11 @@ def assign_task(p, day=None):
 
 def dm_task(uid, txt, im):
     try:
-        send_pic(int(uid), im, f"🎯 <b>Треш-задание на сегодня</b>\n\n{html.escape(txt)}\n\n📸 Пришли фото/видео-пруф в этот чат.", seed=uid)
+        send_pic(
+            int(uid), im,
+            f"🎯 <b>Треш-задание на сегодня</b>\n\n{html.escape(txt)}\n\n📸 Пришли фото/видео-пруф в этот чат.",
+            seed=uid,
+        )
         return True
     except Exception as e:
         print("[DM]", uid, e)
@@ -378,20 +365,13 @@ def find_p(db, target):
     if not t:
         return None, None
     for uid, p in db["players"].items():
-        if t in {str(uid).lower(), (p.get("username") or "").lower(), (p.get("name") or "").lower(), (p.get("tag") or "").lower()}:
+        if t in {
+            str(uid).lower(),
+            (p.get("username") or "").lower(),
+            (p.get("name") or "").lower(),
+            (p.get("tag") or "").lower(),
+        }:
             return uid, p
-    return None, None
-
-
-def find_hist(db, cid, target):
-    t = (target or "").strip().lower().lstrip("@")
-    for m in reversed(db.get("recent_msgs", [])):
-        if str(m.get("chat_id")) != str(cid):
-            continue
-        mn = (m.get("mention") or "").lower()
-        if mn == t or mn.lstrip("@") == t or mn == "@" + t:
-            if m.get("uid"):
-                return m["uid"], {"name": m.get("mention") or "бродяга", "username": t}
     return None, None
 
 
@@ -438,7 +418,10 @@ def buy_shop_item(buyer_uid, item, chat_id):
             p["dubls"] = dubls - cost
             p["trophies"].append(item)
             save_db(db)
-            send_shop_pic(chat_id, item, cap=f"{title} куплено за <b>{cost}</b> дублей! Игрок: <b>{html.escape(mention(p))}</b>")
+            send_shop_pic(
+                chat_id, item,
+                cap=f"{title} куплено за <b>{cost}</b> дублей! Игрок: <b>{html.escape(mention(p))}</b>",
+            )
             return True, f"Куплено: {title}."
         if item == "quick":
             cost = 200
@@ -475,7 +458,7 @@ def offer_quick(cid, tuid, tp, init_uid):
         lim = q_limit_day(db, tuid)
         if q_count(db, tuid) >= lim:
             return f"Уже {lim} быстрых заданий сегодня."
-        tid = f"q{int(time.time())}{random.randint(100,999)}"
+        tid = f"q{int(time.time())}{random.randint(100, 999)}"
         task = random.choice(Q_TASKS)
         db.setdefault("quick_tasks", {})[tid] = {
             "id": tid, "chat_id": cid, "target_uid": str(tuid),
@@ -494,11 +477,11 @@ def offer_quick(cid, tuid, tp, init_uid):
         cid,
         f"🎯 <b>{html.escape(mention(tp))}</b>, предлагают <b>быстрое задание</b>!\n"
         f"Кружок в чат за <b>5 минут</b>. Лимит: <b>{lim}</b>.\n"
-        f"Выполнил — +2 балла, провалил — -2 балла.",
+        f"Выполнил — +2 балла и +25 дублей, провалил — -2 балла.",
         reply_markup=kb,
     )
     return None
-   def process_quick(db, now):
+    def process_quick(db, now):
     acts = []
     for tid, qt in list(db.get("quick_tasks", {}).items()):
         st = qt.get("status")
@@ -525,9 +508,9 @@ def offer_quick(cid, tuid, tp, init_uid):
             p = db["players"].get(str(qt["target_uid"]))
             if p:
                 ensure_p(p)
-                p["score"] = p.get("score", 0) + (2 if passed else -2)
+                p["score"] = int(p.get("score", 0)) + (2 if passed else -2)
                 if passed:
-                    p["dubls"] = p.get("dubls", 0) + 25
+                    p["dubls"] = int(p.get("dubls", 0)) + 25
             res = (
                 f"🗳 Голосование по быстрому заданию завершено!\n{html.escape(qt['target_mention'])} — "
                 f"{'✅ выполнил' if passed else '❌ не выполнил'}.\n👍 {qt.get('yes',0)} 👎 {qt.get('no',0)}\n"
@@ -552,8 +535,8 @@ def fin_proof(db, pid, force=False):
         if p.get("task") and p["task"].get("proof_id") == pid:
             p["task"]["status"] = "done" if ok else "failed"
         if ok:
-            p["score"] = p.get("score", 0) + 2
-            p["dubls"] = p.get("dubls", 0) + 50
+            p["score"] = int(p.get("score", 0)) + 2
+            p["dubls"] = int(p.get("dubls", 0)) + 50
     return (
         f"Подсчёт <b>{html.escape(pname(p))}</b>: 👍{pr['yes']} 👎{pr['no']} (нужно {PROOF_MIN}). "
         + ("✅ +2 очка, +50 дубл." if ok else "❌ 0 очков.")
@@ -589,7 +572,9 @@ def bg_loop():
                                 db["players"][vic]["eliminated"] = True
                                 el.append((cid, vic, pname(db["players"][vic])))
                 for pid, pr in list(db["proofs"].items()):
-                    if pr.get("status") == "voting" and (time.time() >= pr.get("ends_at", 0) or (now.hour >= TASK_H and pr.get("date") != day)):
+                    if pr.get("status") == "voting" and (
+                        time.time() >= pr.get("ends_at", 0) or (now.hour >= TASK_H and pr.get("date") != day)
+                    ):
                         t = fin_proof(db, pid, True)
                         if t:
                             pres.append((pr["group_chat_id"], t))
@@ -710,7 +695,9 @@ def cmd_wallet(message):
     uid = str(message.from_user.id)
     with LOCK:
         db = load_db()
-        p = db["players"].setdefault(uid, new_player(message.from_user.first_name or "Игрок", message.from_user.username or ""))
+        p = db["players"].setdefault(
+            uid, new_player(message.from_user.first_name or "Игрок", message.from_user.username or "")
+        )
         ensure_p(p)
         save_db(db)
         txt = wallet_txt(p)
@@ -722,7 +709,9 @@ def cmd_dubls(m):
     uid = str(m.from_user.id)
     with LOCK:
         db = load_db()
-        p = db["players"].setdefault(uid, new_player(m.from_user.first_name or "Игрок", m.from_user.username or ""))
+        p = db["players"].setdefault(
+            uid, new_player(m.from_user.first_name or "Игрок", m.from_user.username or "")
+        )
         ensure_p(p)
         save_db(db)
         d = int(p.get("dubls", 0))
@@ -756,7 +745,10 @@ def cmd_pin(m):
     uid = str(m.from_user.id)
     with LOCK:
         db = load_db()
-        p = db["players"].setdefault(uid, new_player(m.from_user.first_name or "Игрок", m.from_user.username or ""))
+        p = db["players"].setdefault(
+            uid, new_player(message.from_user.first_name or "Игрок", message.from_user.username or "")
+            if False else new_player(m.from_user.first_name or "Игрок", m.from_user.username or "")
+        )
         ensure_p(p)
         p["pin"] = parts[1].strip()
         save_db(db)
@@ -792,7 +784,10 @@ def cmd_steal(m):
             tp["dubls"] = int(tp.get("dubls", 0)) - 100
             me["steal_date"] = today_msk()
             save_db(db)
-            return bot.send_message(m.chat.id, f"🥷 <b>{html.escape(mention(me))}</b> стащил <b>100 дублей</b> у <b>{html.escape(mention(tp))}</b>!")
+            return bot.send_message(
+                m.chat.id,
+                f"🥷 <b>{html.escape(mention(me))}</b> стащил <b>100 дублей</b> у <b>{html.escape(mention(tp))}</b>!",
+            )
         STEAL_ATTEMPTS[(uid, tu)] = 3
         me["steal_date"] = today_msk()
         save_db(db)
@@ -817,7 +812,10 @@ def _check_steal_pin(m, uid, tu):
             me["dubls"] = int(me.get("dubls", 0)) + 100
             tp["dubls"] = max(0, int(tp.get("dubls", 0)) - 100)
             save_db(db)
-            return bot.reply_to(m, f"💥 Взломал! <b>{html.escape(mention(me))}</b> унёс <b>100 дублей</b> у <b>{html.escape(mention(tp))}</b>.")
+            return bot.reply_to(
+                m,
+                f"💥 Взломал! <b>{html.escape(mention(me))}</b> унёс <b>100 дублей</b> у <b>{html.escape(mention(tp))}</b>.",
+            )
         left -= 1
         STEAL_ATTEMPTS[key] = left
         if left <= 0:
@@ -854,7 +852,10 @@ def cmd_cops(m):
         if "🐓 унижен мусорами, петух" not in tp["trophies"]:
             tp["trophies"].append("🐓 унижен мусорами, петух")
         save_db(db)
-        bot.send_message(m.chat.id, f"🚔 <b>{nm}</b> не откупился: <b>-2 балла</b> и трофей <b>«🐓 унижен мусорами, петух»</b>.")
+        bot.send_message(
+            m.chat.id,
+            f"🚔 <b>{nm}</b> не откупился: <b>-2 балла</b> и трофей <b>«🐓 унижен мусорами, петух»</b>.",
+        )
 
 
 @bot.message_handler(commands=["game", "играть"])
@@ -1077,7 +1078,12 @@ def on_cb(c):
             save_db(db)
             title, desc = next(((n, ds) for t, n, ds in TITLES if tot <= t), (TITLES[-1][1], TITLES[-1][2]))
         bot.answer_callback_query(c.id)
-        return send_pic(c.message.chat.id, img_url(f"q{tot}"), f"🏁 <b>Тест пройден!</b>\n{tot} балл (макс {QMAX}), +100 дубл\nТитул: <b>{title}</b>\n{desc}", menu_kb())
+        return send_pic(
+            c.message.chat.id,
+            img_url(f"q{tot}"),
+            f"🏁 <b>Тест пройден!</b>\n{tot} балл (макс {QMAX}), +100 дубл\nТитул: <b>{title}</b>\n{desc}",
+            menu_kb(),
+        )
     if d.startswith("buy:"):
         ok, msg = buy_shop_item(uid, d.split(":", 1)[1], c.message.chat.id)
         return bot.answer_callback_query(c.id, msg, show_alert=not ok)
@@ -1154,7 +1160,9 @@ def on_cb(c):
             al = [(u, p) for u, p in db["players"].items() if not p.get("eliminated")]
             if len(al) < 2:
                 return bot.answer_callback_query(c.id, "Мало игроков", show_alert=True)
-            db["chats"][str(c.message.chat.id)] = {"vote": {"active": True, "ends_at": int(time.time()) + WEEK, "ballots": {}}}
+            db["chats"][str(c.message.chat.id)] = {
+                "vote": {"active": True, "ends_at": int(time.time()) + WEEK, "ballots": {}}
+            }
             save_db(db)
         kb = types.InlineKeyboardMarkup(row_width=1)
         for u, p in al:
@@ -1196,13 +1204,16 @@ def _save_name(m, uid):
 
 def health():
     port = int(os.environ.get("PORT", "10000"))
+
     class H(BaseHTTPRequestHandler):
         def do_GET(self):
             self.send_response(200)
             self.end_headers()
             self.wfile.write(b"OK")
+
         def log_message(self, *a):
             return
+
     srv = HTTPServer(("0.0.0.0", port), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
