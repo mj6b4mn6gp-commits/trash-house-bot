@@ -1,15 +1,19 @@
 import datetime
 import html
+import io
 import json
 import os
 import random
 import re
 import threading
 import time
+import urllib.request
 import zlib
 from collections import deque
 from http.server import BaseHTTPRequestHandler, HTTPServer
+
 import telebot
+from PIL import Image, ImageDraw, ImageFont
 from telebot import types
 
 TOKEN = os.environ.get("BOT_TOKEN", "").strip()
@@ -17,6 +21,8 @@ if not TOKEN:
     raise RuntimeError("BOT_TOKEN is not set")
 ADMINS = {x.strip() for x in os.environ.get("ADMIN_IDS", "").split(",") if x.strip()}
 GROUP_ID = os.environ.get("GROUP_CHAT_ID", "").strip()
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "").strip()
 
 bot = telebot.TeleBot(TOKEN, parse_mode="HTML")
 
@@ -37,6 +43,7 @@ BOT_USER = None
 RECENT = deque(maxlen=400)
 R_LOCK = threading.Lock()
 STEAL_ATTEMPTS = {}
+BEAT_EVENTS = {}
 
 SHOP_ITEMS = {
     "beer": ("🍺 Пиво", 150),
@@ -44,27 +51,90 @@ SHOP_ITEMS = {
     "dose": ("💉 Доза", 500),
 }
 
-JEOPARDY_TOPICS = {
-    "Падик и двор": {
-        100: ("Кто постоянно сидит у подъезда?", "охранник"),
-        200: ("Что обычно грызут на лавке?", "семечки"),
-        300: ("Главный напиток подъездной романтики?", "пиво"),
-        400: ("Как в народе зовут панельный дом?", "панелька"),
-        500: ("Что стреляют, когда нет мелочи?", "сиги"),
+JEOPARDY_POOL = {
+    "Кино и мультфильмы": {
+        100: ("Как зовут кота из Простоквашино?", ["матроскин"]),
+        200: ("В каком фильме студент Шурик спасает Нину от похитителей?", ["кавказская пленница"]),
+        300: ("Что спрятали в гипсе на руке Семёна Семёновича Горбункова?", ["драгоценности", "золото", "бриллианты"]),
+        400: ("Кем работал Бунша в фильме «Иван Васильевич меняет профессию»?", ["управдом", "управдомом"]),
+        500: ("Кто снял «Иронию судьбы» и «Служебный роман»?", ["рязанов", "эльдар рязанов"]),
     },
-    "Треш-интернет": {
-        100: ("Кто сказал «я здесь живу»?", "монгол"),
-        200: ("Группа Паши Техника?", "kunteynir"),
-        300: ("Кто такая Иришка Чики-Пики?", "блогер"),
-        400: ("Кого называют королевой помойки?", "ксанни"),
-        500: ("Синоним «кринжа» по-русски?", "испанский"),
+    "Музыка": {
+        100: ("Сколько струн у классической гитары?", ["шесть", "6"]),
+        200: ("Кто написал музыку к балету «Щелкунчик»?", ["чайковский", "петр чайковский"]),
+        300: ("Сколько нот со своими названиями в ряду «до, ре, ми…»?", ["семь", "7"]),
+        400: ("Какая группа исполняет песню «Yesterday»?", ["the beatles", "beatles", "битлз"]),
+        500: ("Из какого мультфильма песня «Ничего на свете лучше нету»?", ["бременские музыканты"]),
     },
-    "Философия": {
-        100: ("Кто написал про миф о Сизифе?", "камю"),
-        200: ("Кто сказал «Бог умер»?", "ницше"),
-        300: ("Латинская фраза «помни о смерти»?", "memento"),
-        400: ("Кто смотрит в тебя из бездны?", "бездна"),
-        500: ("Главный термин абсурдизма?", "абсурд"),
+    "Еда": {
+        100: ("Какой овощ делает борщ красным?", ["свекла", "свёкла"]),
+        200: ("Какая страна считается родиной пиццы?", ["италия"]),
+        300: ("Из какого фрукта готовят гуакамоле?", ["авокадо"]),
+        400: ("Как называется итальянский десерт из маскарпоне, печенья и кофе?", ["тирамису"]),
+        500: ("Какую пряность получают из стручков тропической орхидеи?", ["ваниль"]),
+    },
+    "География": {
+        100: ("Какой город столица Италии?", ["рим"]),
+        200: ("Как называется самое глубокое озеро на Земле?", ["байкал"]),
+        300: ("Какой город столица Австралии?", ["канберра"]),
+        400: ("В какой стране находится Мачу-Пикчу?", ["перу"]),
+        500: ("Какой город, бывший Константинополь, стоит сразу в Европе и в Азии?", ["стамбул"]),
+    },
+    "Угадай по эмодзи": {
+        100: ("👧🏻🔴🧢🐺🧺🥧 — что это за сказка?", ["красная шапочка"]),
+        200: ("🎃carriage🥿🕛 — что это за сказка?", ["золушка"]),
+        300: ("🚢🧊🫶🌊 — какой это фильм?", ["титаник"]),
+        400: ("🦁👑🌅🌾 — какой это мультфильм?", ["король лев"]),
+        500: ("👓⚡🦉🪄 — кто это?", ["гарри поттер"]),
+    },
+    "Сказки и книги": {
+        100: ("Кто написал «Сказку о рыбаке и рыбке»?", ["пушкин", "александр пушкин"]),
+        200: ("Как зовут деревянного мальчика из «Золотого ключика»?", ["буратино"]),
+        300: ("С какого раза старик поймал золотую рыбку?", ["с третьего", "третьего", "3", "3-го"]),
+        400: ("Кто написал роман «Мастер и Маргарита»?", ["булгаков", "михаил булгаков"]),
+        500: ("Как звали коня Дон Кихота?", ["росинант"]),
+    },
+    "На смекалку": {
+        100: ("Что можно приготовить, но нельзя съесть?", ["уроки"]),
+        200: ("Что становится мокрее, чем больше сушит?", ["полотенце"]),
+        300: ("У отца Мэри пять дочерей: Чача, Чече, Чичи, Чочо. Как зовут пятую?", ["мери", "мэри"]),
+        400: ("Под каким кустом сидит заяц во время дождя?", ["под мокрым", "мокрым"]),
+        500: ("Электричка идёт на север, ветер дует на юг. Куда летит дым?", ["никуда", "нет дыма", "у электрички нет дыма"]),
+    },
+    "Треш-контент": {
+        100: ("Главный атрибут вписки в 4 утра?", ["тазик", "пакет", "респектик"]),
+        200: ("Что обычно случается после фразы «я больше не пью»?", ["запой", "продолжение"]),
+        300: ("Как называется состояние «помогите, я забыл пароль от жизни»?", ["похмелье", "отходняк"]),
+        400: ("Самый честный ответ на вопрос «ты где?» в час ночи?", ["дома", "почти дома", "в пути"]),
+        500: ("Что всегда пропадает первым на кухне к утру?", ["еда", "соль", "зажигалка"]),
+    },
+    "Интернет-мемы": {
+        100: ("Какой кот стал эталоном осуждения?", ["осуждающий", "кот", "взгляд"]),
+        200: ("Что отвечают на «ты в порядке?» в мемах?", ["да", "нормально", "жив"]),
+        300: ("Главное правило любого чата перед падением сервера?", ["не трогай", "работает"]),
+        400: ("Как называется чувство, когда отправил не туда?", ["кринж", "испанский стыд"]),
+        500: ("Что обычно пишет админ в 3 ночи с фразой «ну всё»?", ["деплой", "рестарт", "бэкап"]),
+    },
+    "Наука и космос": {
+        100: ("Какая планета ближе всего к Солнцу?", ["меркурий"]),
+        200: ("Какой газ преобладает в атмосфере Земли?", ["азот"]),
+        300: ("Сколько хромосом в норме у человека?", ["46", "сорок шесть"]),
+        400: ("Какой прибор измеряет атмосферное давление?", ["барометр"]),
+        500: ("Как называется граница, за которой свет не может покинуть чёрную дыру?", ["горизонт событий"]),
+    },
+    "Сленг и эпохи": {
+        100: ("Что в уличном сленге значит «падик»?", ["подъезд"]),
+        200: ("Как называли кассетный плеер в 90-х?", ["волкмен", "walkman", "плеер"]),
+        300: ("Что значит «зашквар»?", ["позор", "стыд", "кринж"]),
+        400: ("Как в старых дворах называли дежурного у лавки?", ["шкет", "смотрящий", "шухер"]),
+        500: ("Что такое «агрить» в сетевом сленге?", ["провоцировать", "злить"]),
+    },
+    "Ночной город": {
+        100: ("Единственное место, где в 3 ночи всегда горит свет?", ["шаурма", "круглосуточный", "аптека"]),
+        200: ("Главный враг опаздывающего на последний автобус?", ["светофор", "пробка"]),
+        300: ("Что звучит громче всего в пустом дворе?", ["шаги", "эхо"]),
+        400: ("Самый надёжный ориентир в чужом районе?", ["метро", "церковь", "остановка"]),
+        500: ("Что чаще всего находят на скамейке утром?", ["стаканчик", "перчатку", "окурок"]),
     },
 }
 
@@ -159,6 +229,8 @@ DEFAULT_DB = {
     "last_mention": 0, "learned": [], "mimic": {}, "quick_tasks": {}, "quick_counts": {},
     "used_memes": [], "cops_events": {}, "last_cops_date": None,
     "shop_pics": {"beer": None, "vodka": None, "dose": None},
+    "meme_pics": [],
+    "custom_pics": {},
 }
 
 
@@ -217,6 +289,12 @@ def lvl(p):
     return "Бюджет" if s >= 35 else "Целевик" if s >= 25 else "Платник" if s >= 15 else "Отчислен"
 
 
+def norm_ans(s):
+    s = (s or "").lower().replace("ё", "е")
+    s = re.sub(r"[«»\"'.,!?…:;()\-–—]+", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
 def ensure_p(p):
     p.setdefault("score", 0)
     p.setdefault("dubls", 0)
@@ -228,6 +306,7 @@ def ensure_p(p):
     p.setdefault("game_date", "")
     p.setdefault("game_tries", 0)
     p.setdefault("game_blocked", False)
+    p.setdefault("game_topics", [])
     p.setdefault("steal_date", "")
 
 
@@ -238,8 +317,15 @@ def new_player(name, username):
         "task": None, "tag": "", "trophies": [], "statuses": [],
         "extra_quick": {"date": "", "count": 0}, "pin": "",
         "game_date": "", "game_tries": 0, "game_blocked": False,
-        "steal_date": "",
+        "game_topics": [], "steal_date": "",
     }
+
+
+def _set_status_tag(p, prefix, value):
+    st = p.setdefault("statuses", [])
+    p["statuses"] = [x for x in st if not x.startswith(prefix)]
+    p["statuses"].append(f"{prefix}{value}")
+    p["statuses"] = p["statuses"][-12:]
 
 
 def wallet_txt(p):
@@ -290,6 +376,7 @@ def menu_kb():
         types.InlineKeyboardButton("Сдать пруф", callback_data="m:submit"),
         types.InlineKeyboardButton("Магазин", callback_data="m:shop"),
         types.InlineKeyboardButton("Своя игра", callback_data="m:game"),
+        types.InlineKeyboardButton("Мем", callback_data="m:meme"),
         types.InlineKeyboardButton("Голосование на вылет", callback_data="m:vpanel"),
         types.InlineKeyboardButton("Старт недели (админ)", callback_data="m:lock"),
     )
@@ -326,6 +413,13 @@ def _dl(fid):
 
 
 def send_pic(cid, url, cap="", kb=None, seed="dark"):
+    with LOCK:
+        custom_fid = (load_db().get("custom_pics") or {}).get(str(seed))
+    if custom_fid:
+        try:
+            return bot.send_photo(cid, custom_fid, caption=cap, reply_markup=kb, timeout=15)
+        except Exception:
+            pass
     try:
         return bot.send_photo(cid, url, caption=cap, reply_markup=kb, timeout=15)
     except Exception:
@@ -337,8 +431,7 @@ def send_pic(cid, url, cap="", kb=None, seed="dark"):
 
 def send_shop_pic(cid, item, cap="", kb=None):
     with LOCK:
-        db = load_db()
-        fid = (db.get("shop_pics") or {}).get(item)
+        fid = (load_db().get("shop_pics") or {}).get(item)
     if fid:
         try:
             return bot.send_photo(cid, fid, caption=cap, reply_markup=kb, timeout=15)
@@ -381,6 +474,153 @@ def find_p(db, target):
         }:
             return uid, p
     return None, None
+
+
+def _load_font(size):
+    for p in ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "arial.ttf"):
+        if os.path.exists(p):
+            try:
+                return ImageFont.truetype(p, size)
+            except Exception:
+                pass
+    return ImageFont.load_default()
+
+
+def _draw_outlined(draw, xy, text, font, fill="white", outline="black", w=3):
+    x, y = xy
+    for dx in range(-w, w + 1):
+        for dy in range(-w, w + 1):
+            if dx or dy:
+                draw.text((x + dx, y + dy), text, font=font, fill=outline)
+    draw.text((x, y), text, font=font, fill=fill)
+
+
+def _wrap_lines(draw, text, font, max_w):
+    words = text.split()
+    if not words:
+        return []
+    lines, cur = [], words[0]
+    for w in words[1:]:
+        test = f"{cur} {w}"
+        if draw.textbbox((0, 0), test, font=font)[2] <= max_w:
+            cur = test
+        else:
+            lines.append(cur)
+            cur = w
+    lines.append(cur)
+    return lines[:3]
+
+
+def make_meme_bytes(img_bytes, top_text="", bot_text=""):
+    im = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+    w, h = im.size
+    draw = ImageDraw.Draw(im)
+    font = _load_font(max(22, min(52, w // 14)))
+    if top_text:
+        y = 14
+        for line in _wrap_lines(draw, top_text.upper(), font, w - 32):
+            _draw_outlined(draw, (18, y), line, font)
+            y += font.size + 6
+    if bot_text:
+        lines = _wrap_lines(draw, bot_text.upper(), font, w - 32)
+        y = h - (font.size + 6) * len(lines) - 18
+        for line in lines:
+            _draw_outlined(draw, (18, y), line, font)
+            y += font.size + 6
+    out = io.BytesIO()
+    im.save(out, format="JPEG", quality=88)
+    return out.getvalue()
+
+
+def build_combined_meme(chat_id, custom_top="", custom_bot=""):
+    with LOCK:
+        db = load_db()
+        meme_pics = list(db.get("meme_pics") or [])
+        recent_media = list((db.get("recent_media") or {}).get(str(chat_id)) or [])
+        recent_msgs = [x.get("text", "") for x in (db.get("recent_msgs") or []) if x.get("text")]
+        used = set(db.get("used_memes") or [])
+    pool = []
+    for fid in meme_pics:
+        pool.append(("fid", fid))
+    for fid in recent_media:
+        pool.append(("fid", fid))
+    if os.path.isdir("memes"):
+        for fn in os.listdir("memes"):
+            if fn.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+                pool.append(("file", os.path.join("memes", fn)))
+    raw = None
+    chosen_key = None
+    random.shuffle(pool)
+    for kind, src in pool:
+        if src in used and len(pool) > 1:
+            continue
+        if kind == "fid":
+            raw = _dl(src)
+        else:
+            try:
+                with open(src, "rb") as f:
+                    raw = f.read()
+            except Exception:
+                raw = None
+        if raw:
+            chosen_key = src
+            break
+    if not raw:
+        try:
+            raw = urllib.request.urlopen(img_url("meme"), timeout=10).read()
+        except Exception:
+            return None, None
+    msgs = [t for t in recent_msgs if not t.startswith("/") and len(t) >= 3]
+    top_t = custom_top or (random.choice(msgs)[-55:] if msgs else "ТРЭШ-ХАУС")
+    bot_t = custom_bot or (random.choice(msgs)[-55:] if len(msgs) > 1 else "КОНТЕНТ НЕИЗБЕЖЕН")
+    if top_t == bot_t:
+        bot_t = "БЕЗ СМС И РЕГИСТРАЦИИ"
+    rendered = make_meme_bytes(raw, top_t, bot_t)
+    if chosen_key:
+        with LOCK:
+            db = load_db()
+            u = db.setdefault("used_memes", [])
+            u.append(chosen_key)
+            db["used_memes"] = u[-80:]
+            save_db(db)
+    return rendered, f"🎭 <b>{html.escape(top_t)}</b> / <b>{html.escape(bot_t)}</b>"
+
+
+def ask_ai(prompt):
+    q = (prompt or "").strip()
+    if not q:
+        return "Напиши вопрос после /ai."
+    if GEMINI_API_KEY:
+        try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+            payload = json.dumps({"contents": [{"parts": [{"text": q}]}]}).encode("utf-8")
+            req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            parts = data["candidates"][0]["content"]["parts"]
+            txt = "".join(p.get("text", "") for p in parts).strip()
+            if txt:
+                return txt[:3500]
+        except Exception as e:
+            print("[AI_GEMINI]", e)
+    if OPENAI_API_KEY:
+        try:
+            url = "https://api.openai.com/v1/responses"
+            payload = json.dumps({"model": "gpt-4o-mini", "input": q}).encode("utf-8")
+            req = urllib.request.Request(
+                url,
+                data=payload,
+                headers={"Content-Type": "application/json", "Authorization": f"Bearer {OPENAI_API_KEY}"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            txt = (data.get("output_text") or "").strip()
+            if txt:
+                return txt[:3500]
+        except Exception as e:
+            print("[AI_OPENAI]", e)
+    return "Нейросеть не настроена (задай GEMINI_API_KEY или OPENAI_API_KEY в Environment на Render)."
 
 
 def q_limit_day(db, uid):
@@ -427,11 +667,7 @@ def buy_shop_item(buyer_uid, item, chat_id):
             p["dubls"] = dubls - cost
             p["trophies"].append(item)
             save_db(db)
-            notify = (
-                "pic",
-                item,
-                f"{title} куплено за <b>{cost}</b> дублей! Игрок: <b>{html.escape(mention(p))}</b>",
-            )
+            notify = ("pic", item, f"{title} куплено за <b>{cost}</b> дублей! Игрок: <b>{html.escape(mention(p))}</b>")
             res = (True, f"Куплено: {title}.")
         elif item == "quick":
             cost = 200
@@ -457,7 +693,6 @@ def buy_shop_item(buyer_uid, item, chat_id):
             res = (True, "Куплен откуп от копов.")
         else:
             return False, "Неизвестный товар."
-
     target_cid = _target_chat_id(chat_id)
 
     def _send_notify():
@@ -633,7 +868,7 @@ def bg_loop():
                     print("[FC]", e)
             for cid, vic, nm in el:
                 try:
-                    send_pic(cid, img_url("elim"), f"☠️ <b>Выбывание</b>\n<b>{html.escape(nm)}</b> покидает игру.")
+                    send_pic(cid, img_url("elim"), f"☠️ <b>Выбывание</b>\n<b>{html.escape(nm)}</b> покидает игру.", seed="elim")
                 except Exception as e:
                     print("[EL]", e)
             for uid, txt, im in to_send:
@@ -657,6 +892,20 @@ def _is_valid_db(data):
     return isinstance(data, dict) and isinstance(data.get("players"), dict)
 
 
+def _restore_bytes(message, raw):
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except Exception:
+        return bot.reply_to(message, "Некорректный JSON.")
+    if not _is_valid_db(parsed):
+        return bot.reply_to(message, "Нет поля <code>players</code>.")
+    for k, v in DEFAULT_DB.items():
+        parsed.setdefault(k, json.loads(json.dumps(v)))
+    with LOCK:
+        save_db(parsed)
+    bot.reply_to(message, f"✅ База восстановлена. Игроков: <b>{len(parsed['players'])}</b>.")
+
+
 @bot.message_handler(commands=["backup"])
 def cmd_backup(message):
     if not is_adm(message.from_user.id):
@@ -676,21 +925,21 @@ def cmd_restore(message):
         return bot.reply_to(message, "Только для админов.")
     doc = message.document or (message.reply_to_message.document if message.reply_to_message else None)
     if not doc:
-        return bot.reply_to(message, "Ответь <code>/restore</code> на файл <code>db.json</code>.")
+        return bot.reply_to(message, "Ответь <code>/restore</code> на файл <code>db.json</code> или просто скинь его в ЛС боту.")
     raw = _dl(doc.file_id)
     if not raw:
         return bot.reply_to(message, "Не удалось скачать файл.")
-    try:
-        parsed = json.loads(raw.decode("utf-8"))
-    except Exception:
-        return bot.reply_to(message, "Некорректный JSON.")
-    if not _is_valid_db(parsed):
-        return bot.reply_to(message, "Нет поля <code>players</code>.")
-    for k, v in DEFAULT_DB.items():
-        parsed.setdefault(k, json.loads(json.dumps(v)))
-    with LOCK:
-        save_db(parsed)
-    bot.reply_to(message, f"База восстановлена. Игроков: <b>{len(parsed['players'])}</b>.")
+    _restore_bytes(message, raw)
+
+
+@bot.message_handler(content_types=["document"])
+def on_document(m):
+    if m.chat.type == "private" and is_adm(m.from_user.id):
+        name = (m.document.file_name or "").lower()
+        if name.endswith(".json") or "db" in name:
+            raw = _dl(m.document.file_id)
+            if raw:
+                return _restore_bytes(m, raw)
 
 
 def _handle_setshop(m):
@@ -715,6 +964,67 @@ def _handle_setshop(m):
 @bot.message_handler(commands=["setshop"])
 def cmd_setshop_reply(m):
     _handle_setshop(m)
+
+
+@bot.message_handler(commands=["setpic"])
+def cmd_setpic(m):
+    if not is_adm(m.from_user.id):
+        return bot.reply_to(m, "Только для админов.")
+    parts = (m.caption or m.text or "").split(maxsplit=1)
+    key = parts[1].strip().lower() if len(parts) > 1 else ""
+    if not key:
+        return bot.reply_to(m, "Формат: <code>/setpic start</code> / <code>rating</code> / <code>elim</code> / <code>beat</code> / <code>steal</code>.")
+    photo = m.photo[-1] if m.photo else (
+        m.reply_to_message.photo[-1] if m.reply_to_message and m.reply_to_message.photo else None
+    )
+    if not photo:
+        return bot.reply_to(m, "Прикрепи фото или ответь на фото.")
+    with LOCK:
+        db = load_db()
+        db.setdefault("custom_pics", {})[key] = photo.file_id
+        save_db(db)
+    bot.reply_to(m, f"✅ Картинка для ключа <b>{html.escape(key)}</b> сохранена.")
+
+
+@bot.message_handler(commands=["setmeme"])
+def cmd_setmeme(m):
+    if not is_adm(m.from_user.id):
+        return bot.reply_to(m, "Только для админов.")
+    photo = m.photo[-1] if m.photo else (
+        m.reply_to_message.photo[-1] if m.reply_to_message and m.reply_to_message.photo else None
+    )
+    if not photo:
+        return bot.reply_to(m, "Прикрепи фото или ответь на фото с <code>/setmeme</code>.")
+    with LOCK:
+        db = load_db()
+        pics = db.setdefault("meme_pics", [])
+        if photo.file_id not in pics:
+            pics.append(photo.file_id)
+        save_db(db)
+    bot.reply_to(m, f"🖼 Шаблон мема добавлен. Всего: <b>{len(pics)}</b>.")
+
+
+@bot.message_handler(commands=["meme", "мем"])
+def cmd_meme(m):
+    raw_args = (m.text or "").split(maxsplit=1)
+    arg_str = raw_args[1].strip() if len(raw_args) > 1 else ""
+    top_t, bot_t = ("", "")
+    if "|" in arg_str:
+        top_t, bot_t = [x.strip() for x in arg_str.split("|", 1)]
+    elif arg_str:
+        bot_t = arg_str
+    rendered, cap = build_combined_meme(m.chat.id, top_t, bot_t)
+    if not rendered:
+        return bot.reply_to(m, "Не удалось собрать мем. Залей шаблон через <code>/setmeme</code>.")
+    bot.send_photo(m.chat.id, rendered, caption=cap)
+
+
+@bot.message_handler(commands=["ai", "нейро"])
+def cmd_ai(m):
+    parts = (m.text or "").split(maxsplit=1)
+    prompt = parts[1].strip() if len(parts) > 1 else ""
+    reply = ask_ai(prompt)
+    bot.reply_to(m, html.escape(reply))
 
 
 @bot.message_handler(commands=["shop", "магазин"])
@@ -817,10 +1127,13 @@ def cmd_steal(m):
             me["dubls"] = int(me.get("dubls", 0)) + 100
             tp["dubls"] = int(tp.get("dubls", 0)) - 100
             me["steal_date"] = today_msk()
+            _set_status_tag(me, "Обокрал: ", f"{pname(tp)} (100 дубл)")
+            _set_status_tag(tp, "Обокраден: ", f"{pname(me)} (100 дубл)")
             save_db(db)
-            return bot.send_message(
-                m.chat.id,
+            return send_pic(
+                m.chat.id, img_url("steal"),
                 f"🥷 <b>{html.escape(mention(me))}</b> стащил <b>100 дублей</b> у <b>{html.escape(mention(tp))}</b>!",
+                seed="steal",
             )
         STEAL_ATTEMPTS[(uid, tu)] = 3
         me["steal_date"] = today_msk()
@@ -845,6 +1158,8 @@ def _check_steal_pin(m, uid, tu):
             STEAL_ATTEMPTS.pop(key, None)
             me["dubls"] = int(me.get("dubls", 0)) + 100
             tp["dubls"] = max(0, int(tp.get("dubls", 0)) - 100)
+            _set_status_tag(me, "Обокрал: ", f"{pname(tp)} (100 дубл)")
+            _set_status_tag(tp, "Обокраден: ", f"{pname(me)} (100 дубл)")
             save_db(db)
             return bot.reply_to(
                 m,
@@ -857,6 +1172,41 @@ def _check_steal_pin(m, uid, tu):
             return bot.reply_to(m, "❌ Все 3 попытки сгорели.")
     msg = bot.reply_to(m, f"❌ Неверно! Осталось попыток: <b>{left}</b>.")
     bot.register_next_step_handler(msg, _check_steal_pin, uid, tu)
+
+
+@bot.message_handler(commands=["beat", "избить"])
+def cmd_beat(m):
+    uid = str(m.from_user.id)
+    parts = (m.text or "").split(maxsplit=1)
+    with LOCK:
+        db = load_db()
+        me = db["players"].get(uid)
+        if not me:
+            return bot.reply_to(m, "Сначала /start.")
+        ensure_p(me)
+        if m.reply_to_message and m.reply_to_message.from_user:
+            tu = str(m.reply_to_message.from_user.id)
+            tp = db["players"].get(tu)
+        elif len(parts) > 1:
+            tu, tp = find_p(db, parts[1].strip())
+        else:
+            return bot.reply_to(m, "Формат: <code>избить @user</code> или ответом.")
+        if not tp or tu == uid:
+            return bot.reply_to(m, "Цель не найдена.")
+        ensure_p(tp)
+        eid = f"b{int(time.time())}{random.randint(100, 999)}"
+        BEAT_EVENTS[eid] = {"attacker": uid, "victim": tu, "chat_id": m.chat.id, "done": False}
+    kb = types.InlineKeyboardMarkup(row_width=2)
+    kb.add(
+        types.InlineKeyboardButton("👊 В ответ (20 дубл)", callback_data=f"bt:rev:{eid}"),
+        types.InlineKeyboardButton("🏃 Бежать (10 дубл)", callback_data=f"bt:run:{eid}"),
+    )
+    send_pic(
+        m.chat.id, img_url("beat"),
+        f"🥊 Вас отпиздили! <b>{html.escape(mention(me))}</b> налетел на <b>{html.escape(mention(tp))}</b>.\n"
+        f"<b>{html.escape(mention(tp))}</b>, выбирай: дать пизды в ответ за <b>20 дублей</b> или бежать за <b>10 дублей</b>.",
+        kb=kb, seed="beat",
+    )
 
 
 @bot.message_handler(commands=["cops", "мусора"])
@@ -886,10 +1236,26 @@ def cmd_cops(m):
         if "🐓 унижен мусорами, петух" not in tp["trophies"]:
             tp["trophies"].append("🐓 унижен мусорами, петух")
         save_db(db)
-        bot.send_message(
-            m.chat.id,
+        send_pic(
+            m.chat.id, img_url("cops"),
             f"🚔 <b>{nm}</b> не откупился: <b>-2 балла</b> и трофей <b>«🐓 унижен мусорами, петух»</b>.",
+            seed="cops",
         )
+
+
+def _player_topics(db, uid, p):
+    day = today_msk()
+    ensure_p(p)
+    if p.get("game_date") != day or len(p.get("game_topics") or []) != 5:
+        all_t = list(JEOPARDY_POOL.keys())
+        rng = random.Random(f"{day}:{uid}")
+        topics = rng.sample(all_t, k=min(5, len(all_t)))
+        p["game_date"] = day
+        p["game_tries"] = 0
+        p["game_blocked"] = False
+        p["game_topics"] = topics
+        save_db(db)
+    return list(p["game_topics"])
 
 
 @bot.message_handler(commands=["game", "играть"])
@@ -901,25 +1267,22 @@ def cmd_game(m):
         if not p:
             return bot.reply_to(m, "Сначала /start.")
         ensure_p(p)
-        day = today_msk()
-        if p.get("game_date") != day:
-            p["game_date"], p["game_tries"], p["game_blocked"] = day, 0, False
-            save_db(db)
-        if p.get("game_blocked"):
-            return bot.reply_to(m, "⛔ Ошибся в «Своей игре» — до завтра.")
-        if int(p.get("game_tries", 0)) >= 3:
-            return bot.reply_to(m, "⛔ Все 3 попытки на сегодня потрачены.")
+        topics = _player_topics(db, uid, p)
+        tries = int(p.get("game_tries", 0))
+        if tries >= 3:
+            return bot.reply_to(m, "⛔ Все 3 попытки в «Своей игре» на сегодня потрачены.")
     kb = types.InlineKeyboardMarkup(row_width=1)
-    for idx, topic in enumerate(JEOPARDY_TOPICS.keys()):
+    for idx, topic in enumerate(topics):
         kb.add(types.InlineKeyboardButton(f"🎯 {topic}", callback_data=f"jg:t:{uid}:{idx}"))
-    bot.reply_to(m, "🎮 <b>Своя игра</b>\nВыбери тему:", reply_markup=kb)
+    bot.reply_to(m, f"🎮 <b>Своя игра</b> (попыток осталось: <b>{3 - tries}</b>)\nТвои 5 тем на сегодня:", reply_markup=kb)
 
 
 def _check_jeopardy_answer(m, uid, topic, val):
     if str(m.from_user.id) != uid:
         return
-    ans_user = (m.text or "").strip().lower()
-    _, right = JEOPARDY_TOPICS[topic][val]
+    ans_user = norm_ans(m.text)
+    _, variants = JEOPARDY_POOL[topic][val]
+    ok = any(norm_ans(v) and (norm_ans(v) == ans_user or norm_ans(v) in ans_user) for v in variants)
     with LOCK:
         db = load_db()
         p = db["players"].get(uid)
@@ -927,21 +1290,25 @@ def _check_jeopardy_answer(m, uid, topic, val):
             return
         ensure_p(p)
         p["game_tries"] = int(p.get("game_tries", 0)) + 1
-        if right.lower() in ans_user:
+        p["game_blocked"] = False
+        left = max(0, 3 - int(p["game_tries"]))
+        if ok:
             p["dubls"] = int(p.get("dubls", 0)) + val
             save_db(db)
-            return bot.reply_to(m, f"✅ Верно! <b>+{val} дублей</b>.")
-        p["game_blocked"] = True
+            return bot.reply_to(m, f"✅ Верно! <b>+{val} дублей</b>. Осталось попыток: <b>{left}</b>.")
         save_db(db)
-        bot.reply_to(m, f"❌ Неверно! Ответ: <b>{html.escape(right)}</b>. Доступ заблокирован до завтра.")
+        bot.reply_to(
+            m,
+            f"❌ Неверно! Вариант ответа: <b>{html.escape(variants[0])}</b>. Осталось попыток: <b>{left}</b>.",
+        )
 
 
 @bot.message_handler(commands=["start", "menu"])
 def cmd_start(m):
     send_pic(
         m.chat.id, img_url("start"),
-        "<b>ТрЕшХаУс</b>\nКоманды: /shop, /wallet, /dubls, /game, /pin, /steal, /cops, /rating, /backup, /restore.",
-        menu_kb(),
+        "<b>ТрЕшХаУс</b>\nКоманды: /shop, /meme, /ai, /wallet, /dubls, /game, /pin, /steal, /beat, /cops, /rating, /backup, /restore.",
+        menu_kb(), seed="start",
     )
 
 
@@ -964,8 +1331,13 @@ def quiz_q(cid, uid, i):
 
 @bot.message_handler(content_types=["photo", "video", "video_note"])
 def on_media(m):
-    if (m.caption or "").strip().lower().startswith("/setshop"):
+    cap_low = (m.caption or "").strip().lower()
+    if cap_low.startswith("/setshop"):
         return _handle_setshop(m)
+    if cap_low.startswith("/setmeme"):
+        return cmd_setmeme(m)
+    if cap_low.startswith("/setpic"):
+        return cmd_setpic(m)
     uid = str(m.from_user.id)
     if m.video_note:
         with LOCK:
@@ -1044,12 +1416,20 @@ def on_text(m):
         return cmd_restore(m)
     if low in ("магазин", "шоп"):
         return cmd_shop(m)
+    if low in ("мем", "мемы"):
+        return cmd_meme(m)
+    if low.startswith("нейро "):
+        m.text = "/ai " + text[6:].strip()
+        return cmd_ai(m)
     if low in ("кошелек", "кошелёк", "баланс"):
         return cmd_wallet(m)
     if low in ("дубли", "дублей"):
         return cmd_dubls(m)
     if low in ("играть", "своя игра"):
         return cmd_game(m)
+    if low.startswith("избить"):
+        m.text = "/beat " + text[len("избить"):].strip()
+        return cmd_beat(m)
     if low.startswith("вызвать мусоров"):
         m.text = "/cops " + text[len("вызвать мусоров"):].strip()
         return cmd_cops(m)
@@ -1058,13 +1438,17 @@ def on_text(m):
         return cmd_steal(m)
     if low in ("рейтинг", "топ", "rating"):
         return cmd_rating(m)
-    mm = re.search(r"быстрое\s+задание\s+(\S+)", text, re.IGNORECASE)
-    if mm:
+    if re.search(r"\bбыстрое\s+задание\b", text, re.IGNORECASE):
         with LOCK:
             db = load_db()
-            tu, tp = find_p(db, mm.group(1))
+            if m.reply_to_message and m.reply_to_message.from_user:
+                tu = str(m.reply_to_message.from_user.id)
+                tp = db["players"].get(tu)
+            else:
+                mm = re.search(r"быстрое\s+задание\s+(\S+)", text, re.IGNORECASE)
+                tu, tp = find_p(db, mm.group(1)) if mm else (None, None)
         if not tp:
-            return bot.reply_to(m, "Не нашёл участника.")
+            return bot.reply_to(m, "Не нашёл участника (или ответь на его сообщение).")
         err = offer_quick(m.chat.id, tu, tp, uid)
         if err:
             bot.reply_to(m, err)
@@ -1086,6 +1470,10 @@ def on_cb(c):
     if d == "m:shop":
         bot.answer_callback_query(c.id)
         return bot.send_message(c.message.chat.id, "🛒 <b>Магазин</b> (всё за <b>дубли</b>):", reply_markup=shop_kb())
+    if d == "m:meme":
+        bot.answer_callback_query(c.id, "Собираю мем...")
+        c.message.text = "/meme"
+        return cmd_meme(c.message)
     if d == "m:game":
         bot.answer_callback_query(c.id)
         c.message.from_user = c.from_user
@@ -1154,7 +1542,7 @@ def on_cb(c):
             c.message.chat.id,
             img_url(f"q{tot}"),
             f"🏁 <b>Тест пройден!</b>\n{tot} балл (макс {QMAX}), +100 дубл\nТитул: <b>{title}</b>\n{desc}",
-            menu_kb(),
+            menu_kb(), seed=f"q{tot}",
         )
     if d.startswith("buy:"):
         item = d.split(":", 1)[1]
@@ -1165,13 +1553,60 @@ def on_cb(c):
         except Exception as e:
             print("[BUY_CB]", e)
         return
+    if d.startswith("bt:"):
+        _, act, eid = d.split(":")
+        ev = BEAT_EVENTS.get(eid)
+        if not ev or ev.get("done"):
+            return bot.answer_callback_query(c.id, "Уже решено", show_alert=True)
+        if uid != ev["victim"]:
+            return bot.answer_callback_query(c.id, "Не твоя драка", show_alert=True)
+        with LOCK:
+            db = load_db()
+            att = db["players"].get(ev["attacker"])
+            vic = db["players"].get(ev["victim"])
+            if not att or not vic:
+                return bot.answer_callback_query(c.id, "Игрок не найден", show_alert=True)
+            ensure_p(att)
+            ensure_p(vic)
+            cost = 20 if act == "rev" else 10
+            if int(vic.get("dubls", 0)) >= cost:
+                vic["dubls"] = int(vic.get("dubls", 0)) - cost
+                att["dubls"] = int(att.get("dubls", 0)) + cost
+                ev["done"] = True
+                if act == "rev":
+                    _set_status_tag(vic, "Дал пизды в ответ: ", pname(att))
+                    _set_status_tag(att, "Получил ответку: ", pname(vic))
+                    msg = f"👊 <b>{html.escape(mention(vic))}</b> дал пизды в ответ за <b>{cost} дублей</b> (ушли <b>{html.escape(mention(att))}</b>)!"
+                else:
+                    _set_status_tag(vic, "Сбежал от: ", pname(att))
+                    msg = f"🏃 <b>{html.escape(mention(vic))}</b> сбежал за <b>{cost} дублей</b> (ушли <b>{html.escape(mention(att))}</b>)!"
+                save_db(db)
+                bot.answer_callback_query(c.id, "Готово!")
+                return bot.send_message(c.message.chat.id, msg)
+            taken = int(vic.get("dubls", 0))
+            vic["dubls"] = 0
+            att["dubls"] = int(att.get("dubls", 0)) + taken
+            vic["score"] = int(vic.get("score", 0)) - 2
+            _set_status_tag(vic, "Избит: ", f"{pname(att)} (-{taken} дубл)")
+            _set_status_tag(att, "Избил: ", f"{pname(vic)} (+{taken} дубл)")
+            ev["done"] = True
+            save_db(db)
+        bot.answer_callback_query(c.id, "Не хватило дублей!")
+        return bot.send_message(
+            c.message.chat.id,
+            f"💀 У <b>{html.escape(mention(vic))}</b> не хватило дублей! Избит: <b>-2 рейтинга</b>, забрано <b>{taken} дублей</b> в пользу <b>{html.escape(mention(att))}</b>.",
+        )
     if d.startswith("jg:t:"):
         _, _, tu, tidx = d.split(":")
         if uid != tu:
             return bot.answer_callback_query(c.id, "Не твоя игра", show_alert=True)
-        topic = list(JEOPARDY_TOPICS.keys())[int(tidx)]
+        with LOCK:
+            db = load_db()
+            p = db["players"].get(uid)
+            topics = _player_topics(db, uid, p) if p else list(JEOPARDY_POOL.keys())[:5]
+        topic = topics[int(tidx)]
         kb = types.InlineKeyboardMarkup(row_width=3)
-        for val in sorted(JEOPARDY_TOPICS[topic].keys()):
+        for val in sorted(JEOPARDY_POOL[topic].keys()):
             kb.add(types.InlineKeyboardButton(f"{val} дубл", callback_data=f"jg:q:{uid}:{tidx}:{val}"))
         bot.answer_callback_query(c.id)
         return bot.send_message(c.message.chat.id, f"Тема: <b>{html.escape(topic)}</b>", reply_markup=kb)
@@ -1179,9 +1614,13 @@ def on_cb(c):
         _, _, tu, tidx, val_s = d.split(":")
         if uid != tu:
             return bot.answer_callback_query(c.id, "Не твоя игра", show_alert=True)
-        topic = list(JEOPARDY_TOPICS.keys())[int(tidx)]
+        with LOCK:
+            db = load_db()
+            p = db["players"].get(uid)
+            topics = _player_topics(db, uid, p) if p else list(JEOPARDY_POOL.keys())[:5]
+        topic = topics[int(tidx)]
         val = int(val_s)
-        q_text, _ = JEOPARDY_TOPICS[topic][val]
+        q_text, _ = JEOPARDY_POOL[topic][val]
         bot.answer_callback_query(c.id)
         msg = bot.send_message(c.message.chat.id, f"🎮 <b>{html.escape(topic)} — {val} дубл</b>\n\n{html.escape(q_text)}")
         return bot.register_next_step_handler(msg, _check_jeopardy_answer, uid, topic, val)
