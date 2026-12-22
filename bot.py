@@ -38,12 +38,12 @@ Q_VOTE_SEC = 600
 Q_MAX_DAY = 3
 
 PENDING = set()
+ACTIVE_JEOPARDY = {}
 BOT_ID = None
 BOT_USER = None
 RECENT = deque(maxlen=400)
 R_LOCK = threading.Lock()
 STEAL_ATTEMPTS = {}
-BEAT_EVENTS = {}
 
 SHOP_ITEMS = {
     "beer": ("🍺 Пиво", 150),
@@ -51,34 +51,118 @@ SHOP_ITEMS = {
     "dose": ("💉 Доза", 500),
 }
 
+
+def _build_10y_meme_templates():
+    openers = [
+        "POV: 2016–2026", "Когда в 3 ночи", "Никто: вообще никто", "Я в понедельник",
+        "Мой мозг в 2026", "Админ после деплоя", "Вписка пошла не по плану",
+        "План был такой", "Реальность:", "Ожидание:", "Когда сказал «я чуть-чуть»",
+        "Собеседник:", "Чат в 4 утра", "Кошелёк после шопа", "Настроение:",
+        "Снова «последний кружок»", "Утро после субботы", "Баланс дублей:",
+    ]
+    middles = [
+        "зашёл на 5 минут", "решил проверить логи", "купил откуп от копов",
+        "включил свою игру", "забыл пароль от жизни", "перепутал чат с личкой",
+        "пошёл за хлебом и пропал", "сделал вид что так и надо", "упал на ровном месте",
+        "поверил прогнозу погоды", "запустил /mimic", "спрятал дубли под PIN",
+        "начал спорить с ботом", "проспал будильник", "вышел на связь",
+    ]
+    closers = [
+        "и началось", "спойлер: не помогло", "классика жанра", "без комментариев",
+        "кринж разблокирован", "осуждаем (нет)", "итог предсказуем", "снова в деле",
+        "легенда", "отчислен досрочно", "респект за смелость", "всё по канону",
+    ]
+    templates = []
+    for i in range(1000):
+        op = openers[i % len(openers)]
+        md = middles[(i * 7 + i // len(openers)) % len(middles)]
+        cl = closers[(i * 13 + i // 37) % len(closers)]
+        yr = 2016 + (i % 11)
+        templates.append((f"{op} [{yr}]", f"{md} — {cl}"))
+    return templates
+
+
+MEME_TEMPLATES_10Y = _build_10y_meme_templates()
+
 JEOPARDY_POOL = {
+    "Кино и сериалы": {
+        100: ("Какой фильм считается первым в истории кинематографа?", ["прибытие поезда", "братья люмьер", "прибытие поезда на вокзал ла сьота"]),
+        200: ("Кто сыграл главную роль в «Форресте Гампе»?", ["том хэнкс", "хэнкс"]),
+        300: ("В каком сериале есть фраза «Зима близко»?", ["игра престолов"]),
+        400: ("Как зовут главного героя «Матрицы»?", ["нео", "томас андерсон"]),
+        500: ("Какой мультфильм студии Pixar вышел первым?", ["история игрушек"]),
+        600: ("Кто режиссёр «Побег из Шоушенка»?", ["фрэнк дарабонт", "дарабонт"]),
+        700: ("Из какого фильма фраза «Я сделаю ему предложение, от которого он не сможет отказаться»?", ["крестный отец", "крёстный отец"]),
+        800: ("Сколько частей в оригинальной трилогии «Звёздных войн»?", ["три", "3"]),
+        900: ("Какой актёр сыграл Джеймса Бонда чаще всех?", ["роджер мур", "мур"]),
+        1000: ("Какой сериал стал самым просматриваемым на Netflix в 2021 году?", ["игра в кальмара"]),
+    },
+    "Музыка": {
+        100: ("Какая группа выпустила альбом «Dark Side of the Moon»?", ["pink floyd", "пинк флойд"]),
+        200: ("Кто спел хит «Smells Like Teen Spirit»?", ["nirvana", "нирвана"]),
+        300: ("Какой инструмент чаще всего ассоциируется с джазом?", ["саксофон"]),
+        400: ("Кто написал «Лунную сонату»?", ["бетховен", "людвиг ван бетховен"]),
+        500: ("Какой жанр музыки возник в Детройте в конце 1980-х и стал основой для техно?", ["детройт техно", "техно"]),
+        600: ("Кто считается «королём поп-музыки»?", ["майкл джексон", "джексон"]),
+        700: ("Какой трек стал вирусным благодаря TikTok и «танцу с руками»?", ["blinding lights", "the weeknd"]),
+        800: ("На каком языке поют K-pop группы?", ["корейский", "на корейском"]),
+        900: ("Какой инструмент используют для настройки оркестра?", ["гобой"]),
+        1000: ("Кто из российских исполнителей выпустил трек «Плачу на техно»?", ["cream soda", "крим сода"]),
+    },
+    "История": {
+        100: ("В каком году началась Вторая мировая война?", ["1939"]),
+        200: ("Кто был первым императором России?", ["петр 1", "петр первый", "петр i"]),
+        300: ("Какое событие называют «Бостонским чаепитием»?", ["протест колонистов", "чаепитие", "1773"]),
+        400: ("Где зародилась цивилизация Древнего Египта?", ["нил", "долина нила", "в долине реки нил"]),
+        500: ("Кто открыл Америку для европейцев?", ["колумб", "христофор колумб"]),
+        600: ("Что такое Великая хартия вольностей?", ["документ", "хартия", "1215"]),
+        700: ("Когда пала Берлинская стена?", ["1989"]),
+        800: ("Кто основал Рим?", ["ромул"]),
+        900: ("Какой город был столицей Византии?", ["константинополь"]),
+        1000: ("Что означал «железный занавес»?", ["барьер", "холодная война", "политический барьер"]),
+    },
+    "Наука и техника": {
+        100: ("Что измеряет амперметр?", ["сила тока", "силу электрического тока", "ток"]),
+        200: ("Какой элемент обозначается символом Fe?", ["железо"]),
+        300: ("Кто сформулировал законы движения и всемирного тяготения?", ["ньютон", "исаак ньютон"]),
+        400: ("Что такое ДНК?", ["дезоксирибонуклеиновая кислота", "днк"]),
+        500: ("Какой газ преобладает в атмосфере Земли?", ["азот"]),
+        600: ("Что изучает астрономия?", ["небесные тела", "вселенную", "космос"]),
+        700: ("Что означает аббревиатура GPS?", ["global positioning system", "позиционирование"]),
+        800: ("Какой металл используют в ядерных реакторах как топливо?", ["уран"]),
+        900: ("Что такое квантовая запутанность?", ["запутанность", "связь частиц"]),
+        1000: ("Кто изобрёл первый практически применимый телефон?", ["белл", "александр грэм белл"]),
+    },
+    "География": {
+        100: ("Какая река самая длинная в мире?", ["нил", "амазонка"]),
+        200: ("Столица Австралии?", ["канберра"]),
+        300: ("В какой стране находится пустыня Сахара?", ["северная африка", "африка"]),
+        400: ("Самое глубокое озеро в мире?", ["байкал"]),
+        500: ("Какой океан самый большой по площади?", ["тихий"]),
+        600: ("Какая страна имеет самую длинную береговую линию?", ["канада"]),
+        700: ("В каком городе находится Эйфелева башня?", ["париж"]),
+        800: ("Какая гора самая высокая над уровнем моря?", ["эверест", "джомолунгма"]),
+        900: ("Какой пролив разделяет Европу и Азию?", ["босфор"]),
+        1000: ("В какой части света находится Бразилия?", ["южная америка"]),
+    },
+    "Литература": {
+        100: ("Кто написал «Войну и мир»?", ["толстой", "лев толстой"]),
+        200: ("Как зовут автора «Гамлета»?", ["шекспир", "уильям шекспир"]),
+        300: ("Какой роман начинается фразой «Все счастливые семьи похожи друг на друга…»?", ["анна каренина"]),
+        400: ("Кто написал «1984»?", ["оруэлл", "джордж оруэлл"]),
+        500: ("Как называется цикл книг о Гарри Поттере?", ["гарри поттер", "роулинг"]),
+        600: ("Кто автор «Преступления и наказания»?", ["достоевский", "федор достоевский"]),
+        700: ("Какой поэт написал «Я помню чудное мгновенье»?", ["пушкин", "александр пушкин"]),
+        800: ("Как звали главного героя «Над пропастью во ржи»?", ["холден колфилд", "колфилд"]),
+        900: ("Кто такой Дон Кихот?", ["сервантес", "герой романа"]),
+        1000: ("Какой русский поэт был современником Пушкина и известен «Демоном»?", ["лермонтов", "михаил лермонтов"]),
+    },
     "Кино и мультфильмы": {
         100: ("Как зовут кота из Простоквашино?", ["матроскин"]),
         200: ("В каком фильме студент Шурик спасает Нину от похитителей?", ["кавказская пленница"]),
         300: ("Что спрятали в гипсе на руке Семёна Семёновича Горбункова?", ["драгоценности", "золото", "бриллианты"]),
         400: ("Кем работал Бунша в фильме «Иван Васильевич меняет профессию»?", ["управдом", "управдомом"]),
         500: ("Кто снял «Иронию судьбы» и «Служебный роман»?", ["рязанов", "эльдар рязанов"]),
-    },
-    "Музыка": {
-        100: ("Сколько струн у классической гитары?", ["шесть", "6"]),
-        200: ("Кто написал музыку к балету «Щелкунчик»?", ["чайковский", "петр чайковский"]),
-        300: ("Сколько нот со своими названиями в ряду «до, ре, ми…»?", ["семь", "7"]),
-        400: ("Какая группа исполняет песню «Yesterday»?", ["the beatles", "beatles", "битлз"]),
-        500: ("Из какого мультфильма песня «Ничего на свете лучше нету»?", ["бременские музыканты"]),
-    },
-    "Еда": {
-        100: ("Какой овощ делает борщ красным?", ["свекла", "свёкла"]),
-        200: ("Какая страна считается родиной пиццы?", ["италия"]),
-        300: ("Из какого фрукта готовят гуакамоле?", ["авокадо"]),
-        400: ("Как называется итальянский десерт из маскарпоне, печенья и кофе?", ["тирамису"]),
-        500: ("Какую пряность получают из стручков тропической орхидеи?", ["ваниль"]),
-    },
-    "География": {
-        100: ("Какой город столица Италии?", ["рим"]),
-        200: ("Как называется самое глубокое озеро на Земле?", ["байкал"]),
-        300: ("Какой город столица Австралии?", ["канберра"]),
-        400: ("В какой стране находится Мачу-Пикчу?", ["перу"]),
-        500: ("Какой город, бывший Константинополь, стоит сразу в Европе и в Азии?", ["стамбул"]),
     },
     "Угадай по эмодзи": {
         100: ("👧🏻🔴🧢🐺🧺🥧 — что это за сказка?", ["красная шапочка"]),
@@ -99,7 +183,7 @@ JEOPARDY_POOL = {
         200: ("Что становится мокрее, чем больше сушит?", ["полотенце"]),
         300: ("У отца Мэри пять дочерей: Чача, Чече, Чичи, Чочо. Как зовут пятую?", ["мери", "мэри"]),
         400: ("Под каким кустом сидит заяц во время дождя?", ["под мокрым", "мокрым"]),
-        500: ("Электричка идёт на север, ветер дует на юг. Куда летит дым?", ["никуда", "нет дыма", "у электрички нет дыма"]),
+        500: ("Электричка идёт на север, ветер дует на юг. Куда летит дым?", ["никуда", "нет дыма"]),
     },
     "Треш-контент": {
         100: ("Главный атрибут вписки в 4 утра?", ["тазик", "пакет", "респектик"]),
@@ -114,27 +198,6 @@ JEOPARDY_POOL = {
         300: ("Главное правило любого чата перед падением сервера?", ["не трогай", "работает"]),
         400: ("Как называется чувство, когда отправил не туда?", ["кринж", "испанский стыд"]),
         500: ("Что обычно пишет админ в 3 ночи с фразой «ну всё»?", ["деплой", "рестарт", "бэкап"]),
-    },
-    "Наука и космос": {
-        100: ("Какая планета ближе всего к Солнцу?", ["меркурий"]),
-        200: ("Какой газ преобладает в атмосфере Земли?", ["азот"]),
-        300: ("Сколько хромосом в норме у человека?", ["46", "сорок шесть"]),
-        400: ("Какой прибор измеряет атмосферное давление?", ["барометр"]),
-        500: ("Как называется граница, за которой свет не может покинуть чёрную дыру?", ["горизонт событий"]),
-    },
-    "Сленг и эпохи": {
-        100: ("Что в уличном сленге значит «падик»?", ["подъезд"]),
-        200: ("Как называли кассетный плеер в 90-х?", ["волкмен", "walkman", "плеер"]),
-        300: ("Что значит «зашквар»?", ["позор", "стыд", "кринж"]),
-        400: ("Как в старых дворах называли дежурного у лавки?", ["шкет", "смотрящий", "шухер"]),
-        500: ("Что такое «агрить» в сетевом сленге?", ["провоцировать", "злить"]),
-    },
-    "Ночной город": {
-        100: ("Единственное место, где в 3 ночи всегда горит свет?", ["шаурма", "круглосуточный", "аптека"]),
-        200: ("Главный враг опаздывающего на последний автобус?", ["светофор", "пробка"]),
-        300: ("Что звучит громче всего в пустом дворе?", ["шаги", "эхо"]),
-        400: ("Самый надёжный ориентир в чужом районе?", ["метро", "церковь", "остановка"]),
-        500: ("Что чаще всего находят на скамейке утром?", ["стаканчик", "перчатку", "окурок"]),
     },
 }
 
@@ -218,16 +281,11 @@ DARK = [
     "russia,dvor,alcohol", "homeless,street,russia", "gopnik,russia,street",
 ]
 
-TRASH = [
-    "сука", "блять", "пиздец", "уебище", "гандон", "мразота",
-    "шлюха", "пидор", "ебень", "долбоёб", "мудак", "чмошник",
-]
-
 DEFAULT_DB = {
     "players": {}, "quiz": {}, "chats": {}, "proofs": {}, "counters": {"proof": 0},
     "last_forecast": None, "last_task": None, "recent_media": {}, "recent_msgs": [],
     "last_mention": 0, "learned": [], "mimic": {}, "quick_tasks": {}, "quick_counts": {},
-    "used_memes": [], "cops_events": {}, "last_cops_date": None,
+    "used_memes": [], "cops_events": {}, "last_cops_date": None, "beat_events": {},
     "shop_pics": {"beer": None, "vodka": None, "dose": None},
     "meme_pics": [],
     "custom_pics": {},
@@ -307,6 +365,7 @@ def ensure_p(p):
     p.setdefault("game_tries", 0)
     p.setdefault("game_blocked", False)
     p.setdefault("game_topics", [])
+    p.setdefault("used_q", [])
     p.setdefault("steal_date", "")
 
 
@@ -317,7 +376,7 @@ def new_player(name, username):
         "task": None, "tag": "", "trophies": [], "statuses": [],
         "extra_quick": {"date": "", "count": 0}, "pin": "",
         "game_date": "", "game_tries": 0, "game_blocked": False,
-        "game_topics": [], "steal_date": "",
+        "game_topics": [], "used_q": [], "steal_date": "",
     }
 
 
@@ -537,13 +596,12 @@ def build_combined_meme(chat_id, custom_top="", custom_bot=""):
         db = load_db()
         meme_pics = list(db.get("meme_pics") or [])
         recent_media = list((db.get("recent_media") or {}).get(str(chat_id)) or [])
-        recent_msgs = [x.get("text", "") for x in (db.get("recent_msgs") or []) if x.get("text")]
+        recent_msgs = [
+            x.get("text", "") for x in (db.get("recent_msgs") or [])
+            if x.get("text") and not str(x.get("text")).startswith("/")
+        ]
         used = set(db.get("used_memes") or [])
-    pool = []
-    for fid in meme_pics:
-        pool.append(("fid", fid))
-    for fid in recent_media:
-        pool.append(("fid", fid))
+    pool = [("fid", fid) for fid in recent_media] + [("fid", fid) for fid in meme_pics]
     if os.path.isdir("memes"):
         for fn in os.listdir("memes"):
             if fn.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
@@ -554,9 +612,8 @@ def build_combined_meme(chat_id, custom_top="", custom_bot=""):
     for kind, src in pool:
         if src in used and len(pool) > 1:
             continue
-        if kind == "fid":
-            raw = _dl(src)
-        else:
+        raw = _dl(src) if kind == "fid" else None
+        if kind == "file" and not raw:
             try:
                 with open(src, "rb") as f:
                     raw = f.read()
@@ -570,18 +627,17 @@ def build_combined_meme(chat_id, custom_top="", custom_bot=""):
             raw = urllib.request.urlopen(img_url("meme"), timeout=10).read()
         except Exception:
             return None, None
-    msgs = [t for t in recent_msgs if not t.startswith("/") and len(t) >= 3]
-    top_t = custom_top or (random.choice(msgs)[-55:] if msgs else "ТРЭШ-ХАУС")
-    bot_t = custom_bot or (random.choice(msgs)[-55:] if len(msgs) > 1 else "КОНТЕНТ НЕИЗБЕЖЕН")
-    if top_t == bot_t:
-        bot_t = "БЕЗ СМС И РЕГИСТРАЦИИ"
+    tpl_top, tpl_bot = random.choice(MEME_TEMPLATES_10Y)
+    chat_quote = random.choice(recent_msgs)[:55] if recent_msgs else ""
+    top_t = custom_top or (chat_quote if random.random() < 0.55 and chat_quote else tpl_top)
+    bot_t = custom_bot or (tpl_bot if top_t == chat_quote else (chat_quote or tpl_bot))
     rendered = make_meme_bytes(raw, top_t, bot_t)
     if chosen_key:
         with LOCK:
             db = load_db()
             u = db.setdefault("used_memes", [])
             u.append(chosen_key)
-            db["used_memes"] = u[-80:]
+            db["used_memes"] = u[-150:]
             save_db(db)
     return rendered, f"🎭 <b>{html.escape(top_t)}</b> / <b>{html.escape(bot_t)}</b>"
 
@@ -925,7 +981,7 @@ def cmd_restore(message):
         return bot.reply_to(message, "Только для админов.")
     doc = message.document or (message.reply_to_message.document if message.reply_to_message else None)
     if not doc:
-        return bot.reply_to(message, "Ответь <code>/restore</code> на файл <code>db.json</code> или просто скинь его в ЛС боту.")
+        return bot.reply_to(message, "Ответь <code>/restore</code> на файл <code>db.json</code> или скинь его в ЛС боту.")
     raw = _dl(doc.file_id)
     if not raw:
         return bot.reply_to(message, "Не удалось скачать файл.")
@@ -1019,6 +1075,39 @@ def cmd_meme(m):
     bot.send_photo(m.chat.id, rendered, caption=cap)
 
 
+@bot.message_handler(commands=["mimic", "мимик"])
+def cmd_mimic(m):
+    parts = (m.text or "").split(maxsplit=1)
+    with LOCK:
+        db = load_db()
+        tu, tp = (None, None)
+        if m.reply_to_message and m.reply_to_message.from_user:
+            tu = str(m.reply_to_message.from_user.id)
+            tp = db["players"].get(tu)
+        elif len(parts) > 1:
+            tu, tp = find_p(db, parts[1].strip())
+        msgs = db.get("recent_msgs") or []
+        pool = [x.get("text", "") for x in msgs if tu and str(x.get("uid")) == tu and not str(x.get("text", "")).startswith("/")]
+        if not pool:
+            pool = [x.get("text", "") for x in msgs if not str(x.get("text", "")).startswith("/")]
+        if not pool:
+            return bot.reply_to(m, "Мало сообщений в чате для пародии.")
+        sample = random.choice(pool).strip()
+        words = sample.split()
+        if len(words) > 3:
+            random.shuffle(words)
+            parody = " ".join(words[: max(3, min(10, len(words)))])
+        else:
+            parody = f"{sample}... ну ты понял"
+        mimic_map = db.setdefault("mimic", {})
+        key = tu or "chat"
+        mimic_map.setdefault(key, []).append(parody)
+        mimic_map[key] = mimic_map[key][-20:]
+        save_db(db)
+    who = html.escape(mention(tp)) if tp else "чата"
+    bot.reply_to(m, f"🪞 <b>Мимик ({who}):</b>\n<i>{html.escape(parody)}</i>")
+
+
 @bot.message_handler(commands=["ai", "нейро"])
 def cmd_ai(m):
     parts = (m.text or "").split(maxsplit=1)
@@ -1102,7 +1191,7 @@ def cmd_pin(m):
 @bot.message_handler(commands=["steal", "украсть"])
 def cmd_steal(m):
     uid = str(m.from_user.id)
-    parts = (m.text or "").split()
+    parts = (m.text or "").split(maxsplit=1)
     with LOCK:
         db = load_db()
         me = db["players"].get(uid)
@@ -1114,7 +1203,7 @@ def cmd_steal(m):
         if m.reply_to_message and m.reply_to_message.from_user:
             tu = str(m.reply_to_message.from_user.id)
             tp = db["players"].get(tu)
-        elif len(parts) >= 2:
+        elif len(parts) > 1:
             tu, tp = find_p(db, parts[1])
         else:
             return bot.reply_to(m, "Формат: <code>украсть @user</code> или ответом.")
@@ -1125,7 +1214,7 @@ def cmd_steal(m):
             return bot.reply_to(m, "У цели меньше 100 дублей.")
         if not tp.get("pin"):
             me["dubls"] = int(me.get("dubls", 0)) + 100
-            tp["dubls"] = int(tp.get("dubls", 0)) - 100
+            tp["dubls"] = max(0, int(tp.get("dubls", 0)) - 100)
             me["steal_date"] = today_msk()
             _set_status_tag(me, "Обокрал: ", f"{pname(tp)} (100 дубл)")
             _set_status_tag(tp, "Обокраден: ", f"{pname(me)} (100 дубл)")
@@ -1143,6 +1232,8 @@ def cmd_steal(m):
 
 
 def _check_steal_pin(m, uid, tu):
+    if str(m.from_user.id) != uid:
+        return
     guess = (m.text or "").strip()
     key = (uid, tu)
     left = STEAL_ATTEMPTS.get(key, 0)
@@ -1180,9 +1271,9 @@ def cmd_beat(m):
     parts = (m.text or "").split(maxsplit=1)
     with LOCK:
         db = load_db()
-        me = db["players"].get(uid)
-        if not me:
-            return bot.reply_to(m, "Сначала /start.")
+        me = db["players"].setdefault(
+            uid, new_player(m.from_user.first_name or "Игрок", m.from_user.username or "")
+        )
         ensure_p(me)
         if m.reply_to_message and m.reply_to_message.from_user:
             tu = str(m.reply_to_message.from_user.id)
@@ -1190,12 +1281,17 @@ def cmd_beat(m):
         elif len(parts) > 1:
             tu, tp = find_p(db, parts[1].strip())
         else:
+            save_db(db)
             return bot.reply_to(m, "Формат: <code>избить @user</code> или ответом.")
         if not tp or tu == uid:
+            save_db(db)
             return bot.reply_to(m, "Цель не найдена.")
         ensure_p(tp)
         eid = f"b{int(time.time())}{random.randint(100, 999)}"
-        BEAT_EVENTS[eid] = {"attacker": uid, "victim": tu, "chat_id": m.chat.id, "done": False}
+        db.setdefault("beat_events", {})[eid] = {
+            "attacker": uid, "victim": tu, "chat_id": m.chat.id, "done": False
+        }
+        save_db(db)
     kb = types.InlineKeyboardMarkup(row_width=2)
     kb.add(
         types.InlineKeyboardButton("👊 В ответ (20 дубл)", callback_data=f"bt:rev:{eid}"),
@@ -1263,12 +1359,13 @@ def cmd_game(m):
     uid = str(m.from_user.id)
     with LOCK:
         db = load_db()
-        p = db["players"].get(uid)
-        if not p:
-            return bot.reply_to(m, "Сначала /start.")
+        p = db["players"].setdefault(
+            uid, new_player(m.from_user.first_name or "Игрок", m.from_user.username or "")
+        )
         ensure_p(p)
         topics = _player_topics(db, uid, p)
         tries = int(p.get("game_tries", 0))
+        save_db(db)
         if tries >= 3:
             return bot.reply_to(m, "⛔ Все 3 попытки в «Своей игре» на сегодня потрачены.")
     kb = types.InlineKeyboardMarkup(row_width=1)
@@ -1277,9 +1374,7 @@ def cmd_game(m):
     bot.reply_to(m, f"🎮 <b>Своя игра</b> (попыток осталось: <b>{3 - tries}</b>)\nТвои 5 тем на сегодня:", reply_markup=kb)
 
 
-def _check_jeopardy_answer(m, uid, topic, val):
-    if str(m.from_user.id) != uid:
-        return
+def _grade_jeopardy(m, uid, topic, val):
     ans_user = norm_ans(m.text)
     _, variants = JEOPARDY_POOL[topic][val]
     ok = any(norm_ans(v) and (norm_ans(v) == ans_user or norm_ans(v) in ans_user) for v in variants)
@@ -1291,6 +1386,10 @@ def _check_jeopardy_answer(m, uid, topic, val):
         ensure_p(p)
         p["game_tries"] = int(p.get("game_tries", 0)) + 1
         p["game_blocked"] = False
+        used = p.setdefault("used_q", [])
+        key = f"{topic}:{val}"
+        if key not in used:
+            used.append(key)
         left = max(0, 3 - int(p["game_tries"]))
         if ok:
             p["dubls"] = int(p.get("dubls", 0)) + val
@@ -1307,7 +1406,7 @@ def _check_jeopardy_answer(m, uid, topic, val):
 def cmd_start(m):
     send_pic(
         m.chat.id, img_url("start"),
-        "<b>ТрЕшХаУс</b>\nКоманды: /shop, /meme, /ai, /wallet, /dubls, /game, /pin, /steal, /beat, /cops, /rating, /backup, /restore.",
+        "<b>ТрЕшХаУс</b>\nКоманды: /shop, /meme, /mimic, /ai, /wallet, /dubls, /game, /pin, /steal, /beat, /cops, /rating, /backup, /restore.",
         menu_kb(), seed="start",
     )
 
@@ -1343,7 +1442,7 @@ def on_media(m):
         with LOCK:
             db = load_db()
             qt = q_active(db, uid)
-            if qt and qt.get("status") == "accepted":
+            if qt and qt.get("status") == "accepted" and str(qt.get("target_uid")) == uid:
                 qt["video_file_id"] = m.video_note.file_id
                 save_db(db)
                 bot.reply_to(m, "🎬 Кружок принят к быстрому заданию!")
@@ -1353,7 +1452,7 @@ def on_media(m):
             db = load_db()
             lst = db["recent_media"].setdefault(str(m.chat.id), [])
             lst.append(m.photo[-1].file_id)
-            db["recent_media"][str(m.chat.id)] = lst[-50:]
+            db["recent_media"][str(m.chat.id)] = lst[-80:]
             save_db(db)
         return
     with LOCK:
@@ -1401,13 +1500,20 @@ def on_text(m):
     uid, text = str(m.from_user.id), m.text
     if uid in PENDING:
         return
+    active_q = ACTIVE_JEOPARDY.get(uid)
+    if active_q and not text.startswith("/"):
+        topic, val, cid = active_q
+        if m.chat.id == cid:
+            ACTIVE_JEOPARDY.pop(uid, None)
+            _grade_jeopardy(m, uid, topic, val)
+            return
     with R_LOCK:
         RECENT.append((uid, text[:200]))
     with LOCK:
         db = load_db()
         msgs = db.setdefault("recent_msgs", [])
         msgs.append({"uid": uid, "text": text[:200], "ts": int(time.time())})
-        db["recent_msgs"] = msgs[-100:]
+        db["recent_msgs"] = msgs[-150:]
         save_db(db)
     low = text.lower().strip()
     if low in ("бэкап", "бекап"):
@@ -1418,6 +1524,9 @@ def on_text(m):
         return cmd_shop(m)
     if low in ("мем", "мемы"):
         return cmd_meme(m)
+    if low.startswith("мимик"):
+        m.text = "/mimic " + text[len("мимик"):].strip()
+        return cmd_mimic(m)
     if low.startswith("нейро "):
         m.text = "/ai " + text[6:].strip()
         return cmd_ai(m)
@@ -1555,15 +1664,15 @@ def on_cb(c):
         return
     if d.startswith("bt:"):
         _, act, eid = d.split(":")
-        ev = BEAT_EVENTS.get(eid)
-        if not ev or ev.get("done"):
-            return bot.answer_callback_query(c.id, "Уже решено", show_alert=True)
-        if uid != ev["victim"]:
-            return bot.answer_callback_query(c.id, "Не твоя драка", show_alert=True)
         with LOCK:
             db = load_db()
-            att = db["players"].get(ev["attacker"])
-            vic = db["players"].get(ev["victim"])
+            ev = (db.get("beat_events") or {}).get(eid)
+            if not ev or ev.get("done"):
+                return bot.answer_callback_query(c.id, "Уже решено", show_alert=True)
+            if uid != str(ev["victim"]):
+                return bot.answer_callback_query(c.id, "Не твоя драка", show_alert=True)
+            att = db["players"].get(str(ev["attacker"]))
+            vic = db["players"].get(str(ev["victim"]))
             if not att or not vic:
                 return bot.answer_callback_query(c.id, "Игрок не найден", show_alert=True)
             ensure_p(att)
@@ -1604,10 +1713,12 @@ def on_cb(c):
             db = load_db()
             p = db["players"].get(uid)
             topics = _player_topics(db, uid, p) if p else list(JEOPARDY_POOL.keys())[:5]
+            used = set((p or {}).get("used_q") or [])
         topic = topics[int(tidx)]
         kb = types.InlineKeyboardMarkup(row_width=3)
         for val in sorted(JEOPARDY_POOL[topic].keys()):
-            kb.add(types.InlineKeyboardButton(f"{val} дубл", callback_data=f"jg:q:{uid}:{tidx}:{val}"))
+            mark = "✓ " if f"{topic}:{val}" in used else ""
+            kb.add(types.InlineKeyboardButton(f"{mark}{val} дубл", callback_data=f"jg:q:{uid}:{tidx}:{val}"))
         bot.answer_callback_query(c.id)
         return bot.send_message(c.message.chat.id, f"Тема: <b>{html.escape(topic)}</b>", reply_markup=kb)
     if d.startswith("jg:q:"):
@@ -1621,9 +1732,12 @@ def on_cb(c):
         topic = topics[int(tidx)]
         val = int(val_s)
         q_text, _ = JEOPARDY_POOL[topic][val]
+        ACTIVE_JEOPARDY[uid] = (topic, val, c.message.chat.id)
         bot.answer_callback_query(c.id)
-        msg = bot.send_message(c.message.chat.id, f"🎮 <b>{html.escape(topic)} — {val} дубл</b>\n\n{html.escape(q_text)}")
-        return bot.register_next_step_handler(msg, _check_jeopardy_answer, uid, topic, val)
+        return bot.send_message(
+            c.message.chat.id,
+            f"🎮 <b>{html.escape(mention(p))}</b> — <b>{html.escape(topic)} ({val} дубл)</b>\n\n{html.escape(q_text)}\n<i>Отвечай следующим сообщением, чужие сообщения в чате не помешают.</i>",
+        )
     if d.startswith("pv:"):
         _, vs, pid = d.split(":")
         vote = int(vs)
@@ -1748,14 +1862,20 @@ def ensure_bot():
 def run_poll():
     try:
         bot.remove_webhook()
-    except Exception:
-        pass
+    except Exception as e:
+        print("[WEBHOOK_DEL]", e)
     while True:
         try:
-            bot.infinity_polling(skip_pending=True, timeout=30, long_polling_timeout=30)
+            print("[POLL_START]", flush=True)
+            bot.infinity_polling(
+                skip_pending=True,
+                timeout=15,
+                long_polling_timeout=20,
+                logger_level=None,
+            )
         except Exception as e:
-            print("[POLL]", e)
-            time.sleep(10)
+            print("[POLL_ERR]", repr(e), flush=True)
+            time.sleep(5)
 
 
 if __name__ == "__main__":
